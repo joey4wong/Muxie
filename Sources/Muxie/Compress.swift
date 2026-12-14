@@ -170,6 +170,14 @@ extension Engine {
         return nil
     }
 
+    /// MaxCLL and MaxFALL from an MP4's content light level box (`clli`), which mkvmerge does not report.
+    static func mp4ContentLightLevel(fileURL: URL) -> (maxCLL: Int, maxFALL: Int)? {
+        let data = [UInt8](fileEnds(fileURL))
+        guard let range = Data(data).range(of: Data("clli".utf8)), range.upperBound + 4 <= data.count else { return nil }
+        let o = range.upperBound
+        return (Int(data[o]) << 8 | Int(data[o + 1]), Int(data[o + 2]) << 8 | Int(data[o + 3]))
+    }
+
     /// Whether an MP4 carries HDR10 static metadata (mastering display or content light level boxes).
     static func mp4HasHDRMastering(fileURL: URL) -> Bool {
         let data = fileEnds(fileURL)

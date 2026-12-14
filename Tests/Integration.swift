@@ -195,7 +195,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         await hdrModel.export(to: hdrURL)
         if !fm.fileExists(atPath: hdrURL.path) { throw MuxError.message("HDR compress failed: " + (hdrModel.error ?? "no error reported")) }
         let hdrProps = try Engine.identify(hdrURL, engine: engine).tracks.first { $0.type == "video" }?.properties
-        try check(hdrProps?.pixel_dimensions == "3840x2160" && hdrProps?.color_primaries == 9 && hdrProps?.color_transfer_characteristics == 16 && hdrProps?.max_content_light == 1000, "Compress keeps 4K HDR10 (BT.2020, PQ, MaxCLL)")
+        try check(hdrProps?.pixel_dimensions == "3840x2160" && hdrProps?.color_primaries == 9 && hdrProps?.color_transfer_characteristics == 16 && (hdrProps?.max_content_light ?? Engine.mp4ContentLightLevel(fileURL: hdrURL)?.maxCLL) == 1000 && Engine.mp4HasHDRMastering(fileURL: hdrURL), "Compress keeps 4K HDR10 (BT.2020, PQ, mastering display, MaxCLL)")
         let compressCancelURL = run.appendingPathComponent("compress-cancelled.mp4")
         let compressJob = RunningJob()
         let compressWitness = ProgressWitness()
