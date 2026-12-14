@@ -90,85 +90,55 @@ struct ExportPlan: Sendable {
         return !Engine.audioIsCopied(channels: channels, isAAC: aac)
     }
 
-    /// Remux input for HandBrake: checked video and audio that must be re-encoded; no subtitles.
+    /// MP4 carries text subtitles only; picture subtitles (Blu-ray PGS, DVD VobSub, DVB) cannot go into it.
+    static func isPictureSubtitle(codec: String) -> Bool {
+        let c = codec.uppercased()
+        return c.contains("PGS") || c.contains("VOBSUB") || c.contains("DVB") || c.contains("HDMV") || c.contains("BITMAP")
+    }
+
+    /// The tracks of a Compress (MP4) output, in output order: the first checked video, then the checked audio with
+    /// the default track first (MP4 players start with the first audio track), then the checked text subtitles.
+    var compressTracks: [MediaTrack] {
+        let ordered = orderedTracks
+        let video = ordered.filter { $0.kind == "video" }.prefix(1)
+        let audio = ordered.filter { $0.kind == "audio" }
+        let audioOrdered = audio.filter(\.isDefault) + audio.filter { !$0.isDefault }
+        let subtitles = ordered.filter { $0.kind == "subtitles" && !Self.isPictureSubtitle(codec: $0.codec) }
+        return Array(video) + audioOrdered + subtitles
+    }
+    var droppedPictureSubtitles: [MediaTrack] { orderedTracks.filter { $0.kind == "subtitles" && Self.isPictureSubtitle(codec: $0.codec) } }
+
+    /// The remux that feeds HandBrake: every track of `compressTracks` with its name, language, default flag and
+    /// delay, plus the chapters of the first source (or the DVD chapter file).
     func handbrakeInputArguments(output: URL) -> [String] {
         var args = ["--ui-language", "en_US", "--gui-mode", "-o", output.path]
-        var order: [String] = []
+        if let chapterFile { args += ["--chapters", chapterFile.path] }
+        let wanted = compressTracks
+        var position: [UUID: Int] = [:]
         var fileIndex = 0
+        var order: [(Int, String)] = []
         for source in sources {
-            let keep = tracks.filter { $0.sourceID == source.id && $0.enabled && ($0.kind == "video" || ($0.kind == "audio" && audioNeedsEncode($0))) }
-            guard !keep.isEmpty else { continue }
-            for (kind, select, none) in [("video", "--video-tracks", "--no-video"), ("audio", "--audio-tracks", "--no-audio")] {
+            let keep = wanted.filter { $0.sourceID == source.id }
+            let isPrimary = source.id == sources.first?.id
+            guard !keep.isEmpty || isPrimary else { continue }
+            for (kind, select, none) in [("video", "--video-tracks", "--no-video"), ("audio", "--audio-tracks", "--no-audio"), ("subtitles", "--subtitle-tracks", "--no-subtitles")] {
                 let ids = keep.filter { $0.kind == kind }.map { String($0.trackID) }
                 if ids.isEmpty { args.append(none) } else { args += [select, ids.joined(separator: ",")] }
             }
-            args.append("--no-subtitles")
-            args += ["--no-chapters", "--no-global-tags", "--no-attachments"]
+            if !isPrimary || chapterFile != nil { args.append("--no-chapters") }
+            args += ["--no-global-tags", "--no-attachments"]
             for track in keep {
-                // Delay and drift fixes for re-encoded audio are applied here; HandBrake keeps the shifted timing.
-                if track.kind == "audio" { appendSync(&args, track: track) }
-                order.append("\(fileIndex):\(track.trackID)")
-            }
-            args.append(source.url.path)
-            for part in source.appendedParts { args += ["+", part.path] }
-            fileIndex += 1
-        }
-        if !order.isEmpty { args += ["--track-order", order.joined(separator: ",")] }
-        return args
-    }
-
-    /// Merge HandBrake output with untouched tracks from the original sources.
-    func compressFinalizeArguments(output: URL, encodedURL: URL, encodedProbe: Probe) -> [String] {
-        var args = ["--ui-language", "en_US", "--gui-mode", "-o", output.path]
-        if let chapterFile { args += ["--chapters", chapterFile.path] }
-        var order: [String] = []
-        var fileIndex = 0
-        let encodedVideos = encodedProbe.tracks.filter { $0.type == "video" }
-        let encodedAudios = encodedProbe.tracks.filter { $0.type == "audio" }
-        args += encodedVideos.isEmpty ? ["--no-video"] : ["--video-tracks", encodedVideos.map { String($0.id) }.joined(separator: ",")]
-        args += encodedAudios.isEmpty ? ["--no-audio"] : ["--audio-tracks", encodedAudios.map { String($0.id) }.joined(separator: ",")]
-        args.append("--no-subtitles")
-        if let video = orderedTracks.first(where: { $0.kind == "video" }), let enc = encodedVideos.first {
-            appendTrackMetadata(&args, track: video, trackID: enc.id)
-            order.append("\(fileIndex):\(enc.id)")
-        }
-        var encAudioIndex = 0
-        for track in orderedTracks where track.kind == "audio" && audioNeedsEncode(track) {
-            guard encAudioIndex < encodedAudios.count else { break }
-            let enc = encodedAudios[encAudioIndex]
-            appendTrackMetadata(&args, track: track, trackID: enc.id)
-            order.append("\(fileIndex):\(enc.id)")
-            encAudioIndex += 1
-        }
-        args.append(encodedURL.path)
-        fileIndex += 1
-
-        for source in sources {
-            let supplemental = tracks.filter {
-                $0.sourceID == source.id && $0.enabled && ($0.kind == "subtitles" || ($0.kind == "audio" && !audioNeedsEncode($0)))
-            }
-            let isPrimary = source.id == sources.first?.id
-            let primaryVideoElsewhere = isPrimary && orderedTracks.contains { $0.sourceID == source.id && $0.kind == "video" && $0.enabled }
-            guard !supplemental.isEmpty || (isPrimary && primaryVideoElsewhere) else { continue }
-            args.append("--no-video")
-            let audioIDs = supplemental.filter { $0.kind == "audio" }.map { String($0.trackID) }
-            if audioIDs.isEmpty { args.append("--no-audio") } else { args += ["--audio-tracks", audioIDs.joined(separator: ",")] }
-            let subIDs = supplemental.filter { $0.kind == "subtitles" }.map { String($0.trackID) }
-            if subIDs.isEmpty { args.append("--no-subtitles") } else { args += ["--subtitle-tracks", subIDs.joined(separator: ",")] }
-            if source.id != sources.first?.id {
-                args += ["--no-chapters", "--no-global-tags"]
-                if subIDs.isEmpty { args.append("--no-attachments") }
-            }
-            for track in supplemental {
                 appendTrackMetadata(&args, track: track, trackID: track.trackID)
                 appendSync(&args, track: track)
-                order.append("\(fileIndex):\(track.trackID)")
+                position[track.id] = order.count
+                order.append((wanted.firstIndex(of: track) ?? 0, "\(fileIndex):\(track.trackID)"))
             }
             args.append(source.url.path)
             for part in source.appendedParts { args += ["+", part.path] }
             fileIndex += 1
         }
-        args += ["--track-order", order.joined(separator: ",")]
+        let sorted = order.sorted { $0.0 < $1.0 }.map(\.1)
+        if !sorted.isEmpty { args += ["--track-order", sorted.joined(separator: ",")] }
         return args
     }
 

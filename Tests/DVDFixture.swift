@@ -319,9 +319,9 @@ extension DVDFixture {
         tracks = AppModel.dvdTracks(tracks, plan: plan, probe: probe, sourceID: sourceID)
         for i in tracks.indices { tracks[i].enabled = true }
         let source = MediaSource(id: sourceID, url: head.vob, originURL: iso, container: "DVD-Video", byteSize: plan.bytes, dvd: plan)
-        let out = run.appendingPathComponent("dvd compressed.mkv")
-        _ = try Engine.exportCompressed(plan: ExportPlan(sources: [source], tracks: tracks), output: out, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob()) { _ in }
+        let out = run.appendingPathComponent("dvd compressed.mp4")
+        let note = try Engine.exportCompressed(plan: ExportPlan(sources: [source], tracks: tracks), output: out, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob()) { _ in }
         let outProbe = try Engine.identify(out, engine: engine)
-        try check(outProbe.tracks.first?.codec.contains("HEVC") == true && outProbe.tracks.filter { $0.type == "subtitles" }.count == 2, "DVD compress encodes the title and keeps its subtitles")
+        try check(outProbe.tracks.first?.codec.contains("HEVC") == true && outProbe.tracks.filter { $0.type == "audio" }.map { $0.properties.language ?? "" } == ["eng", "jpn"] && outProbe.tracks.filter { $0.type == "subtitles" }.isEmpty && (note ?? "").contains("2 picture subtitles"), "DVD compress to MP4: audio languages kept, DVD picture subtitles left out with a note")
     }
 }

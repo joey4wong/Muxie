@@ -137,9 +137,11 @@ import UniformTypeIdentifiers
                     else if let channels = t.properties.audio_channels { detail = "\(channels) ch" }
                     else { detail = "" }
                     let pixelHeight = t.properties.pixel_dimensions.flatMap { Int($0.split(separator: "x").last ?? "") }
+                    let isHEVC = t.codec.uppercased().contains("HEVC") || t.codec.uppercased().contains("H.265")
+                    let codecPrivate = t.properties.codec_private_data ?? (t.type == "video" && isHEVC ? Engine.mp4HEVCConfigurationHex(fileURL: importURL) : nil)
                     let dvProfile = t.type == "video" ? (fileDVProfile ?? VideoHDR.dolbyVisionProfile(codecPrivateHex: t.properties.codec_private_data)) : nil
                     let hdr = t.type == "video" ? (dvProfile != nil ? .dolbyVision : VideoHDR.badge(transfer: t.properties.color_transfer_characteristics, codecPrivateHex: t.properties.codec_private_data)) : nil
-                    added.append(MediaTrack(sourceID: sourceID, trackID: t.id, kind: t.type, codec: t.codec, name: t.properties.track_name ?? "", language: t.properties.language_ietf ?? t.properties.language ?? "und", isDefault: isPrimary ? (t.properties.default_track ?? false) : false, isForced: t.properties.forced_track ?? false, enabled: false, detail: detail, audioChannels: t.type == "audio" ? t.properties.audio_channels : nil, isAAC: t.type == "audio" ? t.codec.uppercased().contains("AAC") : nil, pixelHeight: pixelHeight, codecPrivateHex: t.type == "video" ? t.properties.codec_private_data : nil, colorTransfer: t.type == "video" ? t.properties.color_transfer_characteristics : nil, hdrBadge: hdr, dolbyVisionProfile: dvProfile, subtitleCharset: t.type == "subtitles" ? subtitleCharset : nil))
+                    added.append(MediaTrack(sourceID: sourceID, trackID: t.id, kind: t.type, codec: t.codec, name: t.properties.track_name ?? "", language: t.properties.language_ietf ?? t.properties.language ?? "und", isDefault: isPrimary ? (t.properties.default_track ?? false) : false, isForced: t.properties.forced_track ?? false, enabled: false, detail: detail, audioChannels: t.type == "audio" ? t.properties.audio_channels : nil, isAAC: t.type == "audio" ? t.codec.uppercased().contains("AAC") : nil, pixelHeight: pixelHeight, codecPrivateHex: t.type == "video" ? codecPrivate : nil, colorTransfer: t.type == "video" ? t.properties.color_transfer_characteristics : nil, hdrBadge: hdr, dolbyVisionProfile: dvProfile, subtitleCharset: t.type == "subtitles" ? subtitleCharset : nil))
                 }
                 if let dvdPlan { added = Self.dvdTracks(added, plan: dvdPlan, probe: probe, sourceID: sourceID) }
                 if isPrimary { TrackAutoSelect.apply(&added) }
@@ -257,13 +259,15 @@ import UniformTypeIdentifiers
             if alert.runModal() != .alertFirstButtonReturn { return }
         }
         ExportNotifications.requestAuthorizationIfNeeded()
-        let panel = NSSavePanel(); panel.title = "Export MKV"; panel.prompt = "Export"; panel.canCreateDirectories = true
-        panel.allowedContentTypes = [UTType(filenameExtension: "mkv") ?? .data]
+        // Mux writes MKV (mkvmerge); Compress writes MP4 (HandBrake), which Apple devices and browsers play natively.
+        let fileExtension = exportMode == .compress ? "mp4" : "mkv"
+        let panel = NSSavePanel(); panel.title = exportMode == .compress ? "Export MP4" : "Export MKV"; panel.prompt = "Export"; panel.canCreateDirectories = true
+        panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
         let baseName = source.displayURL.deletingPathExtension().lastPathComponent
         if let scene = sceneName(from: baseName) {
             panel.nameFieldStringValue = scene
         } else if exportMode == .compress {
-            panel.nameFieldStringValue = baseName + "-compressed.mkv"
+            panel.nameFieldStringValue = baseName + "-compressed.mp4"
         } else if source.displayURL.pathExtension.lowercased() == "mkv" {
             panel.nameFieldStringValue = baseName + "-muxie.mkv"
         } else {

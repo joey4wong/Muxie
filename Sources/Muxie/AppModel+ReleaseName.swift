@@ -5,7 +5,7 @@ import Foundation
 
 extension AppModel {
     /// Standard release name for films that are compressed (Compress mode) or already HEVC 10-bit 1080p or below:
-    /// Title.Year.1080p.BluRay.x265.10bit.AAC-Joey.mkv (4K in place of 1080p for UHD). Nil if no year can be found in the file name.
+    /// Title.Year.1080p.BluRay.x265.10bit.AAC-Joey.mp4 (4K in place of 1080p for UHD). Nil if no year can be found in the file name.
     func sceneName(from baseName: String) -> String? {
         guard exportMode == .compress else { return nil }
         let cleaned = baseName.replacingOccurrences(of: "-compressed", with: "").replacingOccurrences(of: "-muxie", with: "")
@@ -36,7 +36,7 @@ extension AppModel {
         parts += [codec, "10bit"]
         if hasAudio { parts.append("AAC") }
         parts.append("Joey")
-        return parts.joined(separator: ".") + ".mkv"
+        return parts.joined(separator: ".") + ".mp4"
     }
     private func releaseSourceTag(baseName: String, fromISO: Bool, fromDVD: Bool) -> String? {
         if fromISO { return fromDVD ? "DVD" : "BluRay" }
