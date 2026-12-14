@@ -218,7 +218,10 @@ extension Engine {
         args += [
             "--maxWidth", String(profile.maxWidth),
             "--maxHeight", String(profile.maxHeight),
-            "--cfr",
+            // Preserve decoded frame timestamps. CFR without an explicit rate can trust a misleading
+            // stream header (e.g. VC-1 marked 59.94 fps with frames actually ~29.97 fps) and double
+            // the encoded frame count. HandBrake's VFR mode does not invent frames in that case.
+            "--vfr",
             "--crop-mode", "none",
         ]
         if subtitleCount == 0 {
