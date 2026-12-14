@@ -86,6 +86,35 @@ struct ContentView: View {
     @State private var showCompactInspector = false
     @State private var showQuality = false
     @AppStorage(CompressEncoder.defaultsKey) private var encoderRaw = CompressEncoder.software.rawValue
+    /// Separate from `body` so the type checker handles the toolbar on its own (the combined expression timed out).
+    private var usesFastEncoder: Bool { encoderRaw == CompressEncoder.hardware.rawValue }
+    private var fastEncoderTint: Color { usesFastEncoder ? Color.yellow : Color.secondary }
+    private var qualityTint: Color { model.compressQuality.mode == .standard ? Color.secondary : Color.yellow }
+    private var showsCompressTools: Bool { !model.sources.isEmpty && model.exportMode == .compress }
+    private func toggleFastEncoder() {
+        encoderRaw = (usesFastEncoder ? CompressEncoder.software : CompressEncoder.hardware).rawValue
+    }
+    @ToolbarContentBuilder private var mainToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if showsCompressTools {
+                Button { toggleFastEncoder() } label: {
+                    Image(systemName: "bolt.fill").foregroundStyle(fastEncoderTint)
+                }
+                .help("Fast mode: hardware encoding, quicker but larger files").disabled(model.importing)
+                Button { showQuality.toggle() } label: {
+                    Image(systemName: "slider.horizontal.3").foregroundStyle(qualityTint)
+                }
+                .help("Compress quality").disabled(model.importing)
+                .popover(isPresented: $showQuality, arrowEdge: .bottom) {
+                    CompressQualityPanel(encoder: CompressEncoder(rawValue: encoderRaw) ?? .software).environmentObject(model)
+                }
+            }
+            if !model.sources.isEmpty {
+                Button { model.reset() } label: { Image(systemName: "doc.badge.plus") }.help("New Project").disabled(model.importing)
+                Button { model.openFiles(additional: true) } label: { Label("Add Tracks", systemImage: "plus") }.disabled(model.importing)
+            }
+        }
+    }
     var body: some View {
         GeometryReader { geometry in
             if model.sources.isEmpty {
@@ -140,27 +169,7 @@ struct ContentView: View {
             }
         }
         .navigationTitle(model.sources.first?.displayURL.lastPathComponent ?? "Muxie")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if !model.sources.isEmpty && model.exportMode == .compress {
-                    Button { encoderRaw = (encoderRaw == CompressEncoder.hardware.rawValue ? CompressEncoder.software : CompressEncoder.hardware).rawValue } label: {
-                        Image(systemName: "bolt.fill").foregroundStyle(encoderRaw == CompressEncoder.hardware.rawValue ? Color.yellow : Color.secondary)
-                    }
-                    .help("Fast mode: hardware encoding, quicker but larger files").disabled(model.importing)
-                    Button { showQuality.toggle() } label: {
-                        Image(systemName: "slider.horizontal.3").foregroundStyle(model.compressQuality.mode == .standard ? Color.secondary : Color.yellow)
-                    }
-                    .help("Compress quality").disabled(model.importing)
-                    .popover(isPresented: $showQuality, arrowEdge: .bottom) {
-                        CompressQualityPanel(encoder: CompressEncoder(rawValue: encoderRaw) ?? .software).environmentObject(model)
-                    }
-                }
-                if !model.sources.isEmpty {
-                    Button { model.reset() } label: { Image(systemName: "doc.badge.plus") }.help("New Project").disabled(model.importing)
-                    Button { model.openFiles(additional: true) } label: { Label("Add Tracks", systemImage: "plus") }.disabled(model.importing)
-                }
-            }
-        }
+        .toolbar { mainToolbar }
         .sheet(isPresented: $showCompactInspector) {
             VStack(spacing: 0) {
                 HStack { Spacer(); Button("Done") { showCompactInspector = false }.buttonStyle(NeutralGlassButtonStyle()).keyboardShortcut(.defaultAction) }
