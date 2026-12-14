@@ -127,7 +127,8 @@ import UniformTypeIdentifiers
                 let isPrimary = sources.isEmpty
                 if isPrimary && !supported.contains(where: { $0.type == "video" }) { throw MuxError.message("Open a video before adding audio or subtitles.") }
                 let sourceID = UUID()
-                sources.append(MediaSource(id: sourceID, url: importURL, originURL: originURL, container: probe.container.type ?? importURL.pathExtension.uppercased(), byteSize: sourceBytes, appendedParts: appendedParts))
+                let dvdPlan = openedMount?.dvd
+                sources.append(MediaSource(id: sourceID, url: importURL, originURL: originURL, container: dvdPlan != nil ? "DVD-Video" : (probe.container.type ?? importURL.pathExtension.uppercased()), byteSize: sourceBytes, appendedParts: appendedParts, dvd: dvdPlan))
                 if let m = openedMount { isoMounts[sourceID] = m; openedMount = nil }
                 var added: [MediaTrack] = []
                 for t in supported {
@@ -140,6 +141,7 @@ import UniformTypeIdentifiers
                     let hdr = t.type == "video" ? (dvProfile != nil ? .dolbyVision : VideoHDR.badge(transfer: t.properties.color_transfer_characteristics, codecPrivateHex: t.properties.codec_private_data)) : nil
                     added.append(MediaTrack(sourceID: sourceID, trackID: t.id, kind: t.type, codec: t.codec, name: t.properties.track_name ?? "", language: t.properties.language_ietf ?? t.properties.language ?? "und", isDefault: isPrimary ? (t.properties.default_track ?? false) : false, isForced: t.properties.forced_track ?? false, enabled: false, detail: detail, audioChannels: t.type == "audio" ? t.properties.audio_channels : nil, isAAC: t.type == "audio" ? t.codec.uppercased().contains("AAC") : nil, pixelHeight: pixelHeight, codecPrivateHex: t.type == "video" ? t.properties.codec_private_data : nil, colorTransfer: t.type == "video" ? t.properties.color_transfer_characteristics : nil, hdrBadge: hdr, dolbyVisionProfile: dvProfile, subtitleCharset: t.type == "subtitles" ? subtitleCharset : nil))
                 }
+                if let dvdPlan { added = Self.dvdTracks(added, plan: dvdPlan, probe: probe, sourceID: sourceID) }
                 if isPrimary { TrackAutoSelect.apply(&added) }
                 tracks += added
             } catch {
@@ -151,6 +153,21 @@ import UniformTypeIdentifiers
         exportMode = .mux
         refreshCompressEligibility()
         if !failures.isEmpty { fail(failures.joined(separator: "\n\n")) }
+    }
+    /// DVD tracks: audio languages and names from the IFO (a VOB carries none), plus the subtitle streams,
+    /// which mkvmerge cannot read from a VOB and Muxie extracts itself at export.
+    static func dvdTracks(_ probed: [MediaTrack], plan: DVDTitlePlan, probe: Probe, sourceID: UUID) -> [MediaTrack] {
+        var tracks = probed
+        for index in tracks.indices where tracks[index].kind == "audio" {
+            guard let raw = probe.tracks.first(where: { $0.id == tracks[index].trackID }),
+                  let stream = plan.audio.first(where: { $0.streamID == raw.properties.stream_id && ($0.subStreamID == nil || $0.subStreamID == raw.properties.sub_stream_id) }) else { continue }
+            if !stream.language.isEmpty { tracks[index].language = stream.language }
+            if tracks[index].name.isEmpty { tracks[index].name = stream.name }
+        }
+        for stream in plan.subtitles {
+            tracks.append(MediaTrack(sourceID: sourceID, trackID: DVDTitlePlan.subtitleTrackID(subStreamID: stream.subStreamID), kind: "subtitles", codec: "VobSub", name: stream.name, language: stream.language.isEmpty ? "und" : stream.language, isDefault: false, isForced: stream.forced, enabled: false, detail: "DVD"))
+        }
+        return tracks
     }
     func refreshCompressEligibility() {
         guard enabled.contains(where: { $0.kind == "video" }), let video = tracks.first(where: { $0.kind == "video" && $0.enabled }) else {

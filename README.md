@@ -13,14 +13,14 @@ Source: https://github.com/joey4wong/Muxie
   - **Hardware (Apple VideoToolbox, Fast):** bolt on; uses the Mac's media engine. Much quicker and quieter, files come out larger.
   - 1080p sources stay 1080p and 4K stay 4K, constant frame rate, black bars kept, HDR10 preserved. Every checked audio track becomes AAC with the same channel layout (mono 96 kbps, stereo 192 kbps, 3 to 6 channels 384 kbps; 7.1 becomes 5.1). AAC tracks up to 5.1 are copied as they are. Checked subtitles are kept.
   - Compress is hidden when the video is already HEVC 10-bit at 1080p or below.
-- **Blu-ray ISO.** Drop a Blu-ray `.iso`; Muxie mounts it and uses the main feature (the largest playlist).
+- **Blu-ray and DVD ISO.** Drop a disc image. Blu-ray: Muxie mounts it and uses the main feature (the longest playlist). DVD: Muxie reads the disc's navigation (IFO) files like a player does, picks the longest title, and copies exactly the cells that title plays straight from the image, so overlapping or damaged VOB files do not matter. Chapters, audio languages and DVD subtitles (VobSub) come along; multi-angle titles use angle 1. Encrypted (CSS) DVD images are not supported.
 - **Export queue.** Queue several exports and watch their progress at the top of the main window.
 - **Safe by design.** Originals are never modified and existing files are never overwritten. Muxie prevents idle system sleep while exporting. No decryption or DRM handling.
 - **Updates.** **Muxie > Check for Updates…** (manual only).
 
 ## How to use
 
-1. Open a video (**File > Open Video…**, Cmd+O, or drop it into the window). A Blu-ray ISO works too.
+1. Open a video (**File > Open Video…**, Cmd+O, or drop it into the window). A Blu-ray or DVD ISO works too.
 2. Add tracks with **Add Tracks** (an audio file, a subtitle file or another video). Imported tracks start unchecked.
 3. Check the tracks to include. Click a row to edit its name, language, default and forced flags.
 4. Choose **Mux** or **Compress** with the switch above the Export button. For Compress, turn on the toolbar bolt for **Fast** (hardware) or leave it off for **Best** (x265). Each queued job keeps the encoder it was queued with.

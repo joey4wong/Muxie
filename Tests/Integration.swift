@@ -441,6 +441,9 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try Data(repeating: 0, count: 8400).write(to: playlistDir.appendingPathComponent("00800.mpls"))
         let mainTitle = try BluRayISO.longestPlaylist(under: bdmvRoot)
         try check(mainTitle?.lastPathComponent == "00800.mpls", "Blu-ray main title picks the largest PLAYLIST mpls (mount/remux path: owner manual)")
+        try DVDFixture.runChecks(fixture: fixture, run: run, engine: engine) { try check($0, $1) }
+        try DVDFixture.compressCheck(fixture: fixture, run: run, engine: engine) { try check($0, $1) }
+        try await DVDFixture.mountedImageCheck(fixture: fixture, run: run) { try check($0, $1) }
         print("\n\(results.count) checks passed. Outputs: \(run.path)")
         try (results.joined(separator: "\n") + "\n\nOutputs: " + run.path + "\n").write(to: fixture.appendingPathComponent("test-report.txt"), atomically: true, encoding: .utf8)
     }

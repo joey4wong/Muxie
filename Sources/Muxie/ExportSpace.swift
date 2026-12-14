@@ -13,7 +13,9 @@ enum ExportSpace {
     }
 
     static func requiredBytes(mode: ExportMode, plan: ExportPlan) -> Int64 {
-        let input = checkedInputBytes(plan: plan)
+        // A DVD title is copied out of the disc image next to the output before mkvmerge reads it.
+        let discCopy = plan.sources.filter { $0.dvd != nil }.reduce(Int64(0)) { $0 + $1.byteSize }
+        let input = checkedInputBytes(plan: plan) + discCopy
         guard mode == .compress else { return input }
         let outputEstimate = Int64((Double(input) * compressOutputRatio).rounded(.up))
         let staging = Int64((Double(input) * 0.20).rounded(.up))

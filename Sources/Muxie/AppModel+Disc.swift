@@ -24,6 +24,7 @@ extension AppModel {
             sources[index].url = mount.mediaURL
             sources[index].byteSize = mount.inputBytes
             sources[index].appendedParts = mount.extraParts
+            sources[index].dvd = mount.dvd
         }
     }
     func ensureQueueISOMounted(jobID: UUID, sources: inout [MediaSource]) async throws {
@@ -35,6 +36,7 @@ extension AppModel {
             sources[index].url = mount.mediaURL
             sources[index].byteSize = mount.inputBytes
             sources[index].appendedParts = mount.extraParts
+            sources[index].dvd = mount.dvd
         }
     }
 }

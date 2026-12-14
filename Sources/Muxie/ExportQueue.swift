@@ -72,6 +72,7 @@ struct QueueJob: Identifiable, Equatable, Sendable, Codable {
             copy.url = iso
             copy.originURL = iso
             copy.appendedParts = []
+            copy.dvd = nil
             return copy
         }
         return QueueJob(id: UUID(), sources: snapSources, tracks: tracks, mode: mode, output: output, state: .queued, warning: nil, progressPhase: nil, progressFPS: nil, progressETA: nil, interruptedNote: nil, encoder: mode == .compress ? CompressEncoder.current : nil, quality: mode == .compress ? quality : nil)
