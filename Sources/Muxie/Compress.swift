@@ -212,6 +212,19 @@ extension Engine {
         try ExportSpace.verifySpace(mode: .compress, plan: plan, destination: destination)
         let tag = String(UUID().uuidString.prefix(6))
         let base = output.deletingPathExtension().lastPathComponent
+        // A DVD title is first copied out of the disc image (a small part of a compress job).
+        let discShare = plan.sources.contains { $0.dvd != nil } ? 0.05 : 0
+        let (plan, discFolder, discNote) = try DVDExtract.materialize(plan: plan, destination: destination, base: base, job: job) { value in
+            var update = JobProgress.fraction(value * discShare)
+            update.phase = .prepare
+            progress(update)
+        }
+        defer {
+            if let discFolder {
+                TempFileRegistry.unregister(discFolder)
+                try? fm.removeItem(at: discFolder)
+            }
+        }
         let remuxStaging = destination.appendingPathComponent("Muxie temp - \(base) (remux \(tag)).partial.mkv")
         let encodeStaging = destination.appendingPathComponent("Muxie temp - \(base) (encode \(tag)).partial.mkv")
         let finalStaging = destination.appendingPathComponent("Muxie temp - \(base) (finalize \(tag)).partial.mkv")
@@ -228,7 +241,7 @@ extension Engine {
         let hbInputArgs = plan.handbrakeInputArguments(output: remuxStaging)
         let remuxResult = try job.run(engine: mkvmerge, arguments: hbInputArgs) { update in
             var scaled = update
-            scaled.value *= 0.10
+            scaled.value = discShare + update.value * (0.10 - discShare)
             scaled.phase = .prepare
             progress(scaled)
         }
@@ -306,6 +319,7 @@ extension Engine {
             throw MuxError.message("Compressed output lost the HDR transfer characteristics.")
         }
         var notes: [String] = []
+        if let discNote { notes.append(discNote) }
         let sourceVideo = remuxProbe.tracks.first(where: { $0.type == "video" })?.properties
         let hadMastering = sourceVideo?.max_luminance != nil || sourceVideo?.max_content_light != nil
         let keptMastering = video.properties.max_luminance != nil || video.properties.max_content_light != nil

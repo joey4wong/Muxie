@@ -86,81 +86,115 @@ struct ContentView: View {
     @State private var showCompactInspector = false
     @State private var showQuality = false
     @AppStorage(CompressEncoder.defaultsKey) private var encoderRaw = CompressEncoder.software.rawValue
+    /// Separate from `body` so the type checker handles the toolbar on its own (the combined expression timed out).
+    private var usesFastEncoder: Bool { encoderRaw == CompressEncoder.hardware.rawValue }
+    private var fastEncoderTint: Color { usesFastEncoder ? Color.yellow : Color.secondary }
+    private var qualityTint: Color { model.compressQuality.mode == .standard ? Color.secondary : Color.yellow }
+    private var showsCompressTools: Bool { !model.sources.isEmpty && model.exportMode == .compress }
+    private func toggleFastEncoder() {
+        encoderRaw = (usesFastEncoder ? CompressEncoder.software : CompressEncoder.hardware).rawValue
+    }
+    @ToolbarContentBuilder private var mainToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if showsCompressTools {
+                Button { toggleFastEncoder() } label: {
+                    Image(systemName: "bolt.fill").foregroundStyle(fastEncoderTint)
+                }
+                .help("Fast mode: hardware encoding, quicker but larger files").disabled(model.importing)
+                Button { showQuality.toggle() } label: {
+                    Image(systemName: "slider.horizontal.3").foregroundStyle(qualityTint)
+                }
+                .help("Compress quality").disabled(model.importing)
+                .popover(isPresented: $showQuality, arrowEdge: .bottom) {
+                    CompressQualityPanel(encoder: CompressEncoder(rawValue: encoderRaw) ?? .software).environmentObject(model)
+                }
+            }
+            if !model.sources.isEmpty {
+                Button { model.reset() } label: { Image(systemName: "doc.badge.plus") }.help("New Project").disabled(model.importing)
+                Button { model.openFiles(additional: true) } label: { Label("Add Tracks", systemImage: "plus") }.disabled(model.importing)
+            }
+        }
+    }
+    /// The inspector is a full-height side panel (first track row down to the window bottom).
+    /// Only a narrow window, or one too short for this track's fields, falls back to the sheet.
+    private func usesCompactInspector(_ size: CGSize) -> Bool {
+        let sidePanelHeight: CGFloat = size.height - WorkspaceLayout.inspectorTopInset - CGFloat(14)
+        let tooNarrow: Bool = size.width < CGFloat(720)
+        let tooShort: Bool = sidePanelHeight < WorkspaceLayout.inspectorHeight(kind: model.active?.kind)
+        return tooNarrow || tooShort
+    }
+    private var exportControls: some View {
+        VStack(spacing: 24) {
+            modeSwitch.disabled(model.importing)
+            Button { model.exportPanel() } label: {
+                Text("Export").font(.system(size: 16, weight: .semibold))
+                    .frame(width: 150, height: 42)
+            }
+                .buttonStyle(PrimarySolidButtonStyle())
+                .disabled(!model.canExport)
+        }
+        .frame(height: WorkspaceLayout.exportHeight)
+    }
+    @ViewBuilder private var activityArea: some View {
+        if model.importing || model.completed != nil { activityBar }
+        else { Color.clear }
+    }
+    private func workspace(compact: Bool) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                trackList(compact: compact)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .frame(minHeight: model.minimumTrackSectionHeight, maxHeight: .infinity, alignment: .top)
+                exportControls
+                activityArea.frame(height: WorkspaceLayout.activityHeight)
+            }
+            if model.active != nil && !compact {
+                inspector.frame(width: 238)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
+                    .padding(.trailing, 14).padding(.top, WorkspaceLayout.inspectorTopInset).padding(.bottom, 14)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+    }
+    private var queueBanner: some View {
+        VStack(spacing: 0) {
+            if model.queueResumePending {
+                HStack(spacing: 10) {
+                    Text("Saved export queue is ready.").font(.system(size: 11))
+                    Spacer()
+                    Button("Continue Queue") { model.continuePersistedQueue() }.buttonStyle(NeutralGlassButtonStyle())
+                }.padding(.horizontal, 14).padding(.vertical, 8)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 12).padding(.top, 6)
+            }
+            QueueStripView()
+        }
+    }
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !model.importing else { return false }
+        Task {
+            var urls: [URL] = []
+            for provider in providers {
+                let url: URL? = await withCheckedContinuation { continuation in
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
+                }
+                if let url { urls.append(url) }
+            }
+            await model.importFiles(urls)
+        }
+        return true
+    }
     var body: some View {
         GeometryReader { geometry in
             if model.sources.isEmpty {
                 emptyState
             } else {
-                // The inspector is a full-height side panel (first track row down to the window bottom).
-                // Only a narrow window, or one too short for this track's fields, falls back to the sheet.
-                let sidePanelHeight = geometry.size.height - WorkspaceLayout.inspectorTopInset - 14
-                let compactInspector = geometry.size.width < 720 || sidePanelHeight < WorkspaceLayout.inspectorHeight(kind: model.active?.kind)
-                HStack(alignment: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        trackList(compact: compactInspector)
-                            .frame(maxWidth: .infinity, alignment: .top)
-                            .frame(minHeight: model.minimumTrackSectionHeight, maxHeight: .infinity, alignment: .top)
-                        VStack(spacing: 24) {
-                            modeSwitch.disabled(model.importing)
-                            Button { model.exportPanel() } label: {
-                                Text("Export").font(.system(size: 16, weight: .semibold))
-                                    .frame(width: 150, height: 42)
-                            }
-                                .buttonStyle(PrimarySolidButtonStyle())
-                                .disabled(!model.canExport)
-                        }
-                        .frame(height: WorkspaceLayout.exportHeight)
-                        Group {
-                            if model.importing || model.completed != nil { activityBar }
-                            else { Color.clear }
-                        }.frame(height: WorkspaceLayout.activityHeight)
-                    }
-                    if model.active != nil && !compactInspector {
-                        inspector.frame(width: 238)
-                            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
-                            .padding(.trailing, 14).padding(.top, WorkspaceLayout.inspectorTopInset).padding(.bottom, 14)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                    }
-                }
-
+                workspace(compact: usesCompactInspector(geometry.size))
             }
         }
         .background(FrostedBackdrop())
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                if model.queueResumePending {
-                    HStack(spacing: 10) {
-                        Text("Saved export queue is ready.").font(.system(size: 11))
-                        Spacer()
-                        Button("Continue Queue") { model.continuePersistedQueue() }.buttonStyle(NeutralGlassButtonStyle())
-                    }.padding(.horizontal, 14).padding(.vertical, 8)
-                        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 12).padding(.top, 6)
-                }
-                QueueStripView()
-            }
-        }
+        .safeAreaInset(edge: .top, spacing: 0) { queueBanner }
         .navigationTitle(model.sources.first?.displayURL.lastPathComponent ?? "Muxie")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if !model.sources.isEmpty && model.exportMode == .compress {
-                    Button { encoderRaw = (encoderRaw == CompressEncoder.hardware.rawValue ? CompressEncoder.software : CompressEncoder.hardware).rawValue } label: {
-                        Image(systemName: "bolt.fill").foregroundStyle(encoderRaw == CompressEncoder.hardware.rawValue ? Color.yellow : Color.secondary)
-                    }
-                    .help("Fast mode: hardware encoding, quicker but larger files").disabled(model.importing)
-                    Button { showQuality.toggle() } label: {
-                        Image(systemName: "slider.horizontal.3").foregroundStyle(model.compressQuality.mode == .standard ? Color.secondary : Color.yellow)
-                    }
-                    .help("Compress quality").disabled(model.importing)
-                    .popover(isPresented: $showQuality, arrowEdge: .bottom) {
-                        CompressQualityPanel(encoder: CompressEncoder(rawValue: encoderRaw) ?? .software).environmentObject(model)
-                    }
-                }
-                if !model.sources.isEmpty {
-                    Button { model.reset() } label: { Image(systemName: "doc.badge.plus") }.help("New Project").disabled(model.importing)
-                    Button { model.openFiles(additional: true) } label: { Label("Add Tracks", systemImage: "plus") }.disabled(model.importing)
-                }
-            }
-        }
+        .toolbar { mainToolbar }
         .sheet(isPresented: $showCompactInspector) {
             VStack(spacing: 0) {
                 HStack { Spacer(); Button("Done") { showCompactInspector = false }.buttonStyle(NeutralGlassButtonStyle()).keyboardShortcut(.defaultAction) }
@@ -177,20 +211,7 @@ struct ContentView: View {
         .overlay {
             if targeted { RoundedRectangle(cornerRadius: 15).strokeBorder(accent, lineWidth: 2).padding(4).allowsHitTesting(false) }
         }
-        .onDrop(of: [UTType.fileURL], isTargeted: $targeted) { providers in
-            guard !model.importing else { return false }
-            Task {
-                var urls: [URL] = []
-                for provider in providers {
-                    let url: URL? = await withCheckedContinuation { continuation in
-                        _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
-                    }
-                    if let url { urls.append(url) }
-                }
-                await model.importFiles(urls)
-            }
-            return true
-        }
+        .onDrop(of: [UTType.fileURL], isTargeted: $targeted) { providers in handleDrop(providers) }
     }
     /// One glass capsule holding both modes; a glass indicator slides between them.
     private var modeSwitch: some View {

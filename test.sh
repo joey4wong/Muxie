@@ -35,6 +35,10 @@ printf '1\n00:00:00,500 --> 00:00:03,500\nHello, Muxie.\n' > "$T/English.srt"
 for n in 0 1; do
   "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=24' -f lavfi -i "sine=frequency=$((440 + n * 110)):sample_rate=48000" -t 2 -c:v libx264 -pix_fmt yuv420p -c:a ac3 -f mpegts "$T/clip$n.m2ts"
 done
+# DVD-Video stream pieces (MPEG-2 + two AC-3 tracks, with navigation packs); Integration.swift builds the disc images.
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=720x480:rate=30000/1001' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -f lavfi -i 'sine=frequency=880:sample_rate=48000' -t 6 -map 0:v -map 1:a -map 2:a -target ntsc-dvd -c:a ac3 -b:a 192k "$T/dvd-main1.vob"
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc=size=720x480:rate=30000/1001' -f lavfi -i 'sine=frequency=330:sample_rate=48000' -f lavfi -i 'sine=frequency=660:sample_rate=48000' -t 4 -map 0:v -map 1:a -map 2:a -target ntsc-dvd -c:a ac3 -b:a 192k "$T/dvd-main2.vob"
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'smptebars=size=720x480:rate=30000/1001' -f lavfi -i 'sine=frequency=550:sample_rate=48000' -f lavfi -i 'sine=frequency=770:sample_rate=48000' -t 6 -map 0:v -map 1:a -map 2:a -target ntsc-dvd -c:a ac3 -b:a 192k "$T/dvd-angle2.vob"
 # AC-3 5.1 source: a non-AAC track that Compress must re-encode.
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=24' -f lavfi -i 'sine=frequency=300:sample_rate=48000' -t 3 \
   -filter_complex '[1:a]aformat=sample_fmts=fltp:channel_layouts=5.1[a]' -map 0:v -map '[a]' -c:v libx264 -pix_fmt yuv420p -c:a ac3 "$T/ac3-51.mkv"
@@ -49,7 +53,7 @@ xcrun swiftc -disable-sandbox -swift-version 5 -target arm64-apple-macosx26.0 \
   "$ROOT/Sources/Muxie/QueuePersistence.swift" "$ROOT/Sources/Muxie/ExportNotifications.swift" \
   "$ROOT/Sources/Muxie/AppModel.swift" "$ROOT/Sources/Muxie/AppModel+Queue.swift" "$ROOT/Sources/Muxie/AppModel+Disc.swift" \
   "$ROOT/Sources/Muxie/AppModel+ReleaseName.swift" "$ROOT/Sources/Muxie/TrackAutoSelect.swift" "$ROOT/Sources/Muxie/SubtitleCharset.swift" \
-  "$ROOT/Sources/Muxie/BluRayISO.swift" "$ROOT/Tests/Integration.swift" \
+  "$ROOT/Sources/Muxie/BluRayISO.swift" "$ROOT/Sources/Muxie/DVDVideo.swift" "$ROOT/Sources/Muxie/DVDExtract.swift" "$ROOT/Tests/Integration.swift" "$ROOT/Tests/DVDFixture.swift" \
   -framework UserNotifications -o "$T/integration"
 # The engine under test is the one bundled in the built app (build.sh first), so tests pass without MKVToolNix installed.
 BUNDLED_BIN="${MUXIE_APP:-$ROOT/dist/Muxie.app}/Contents/Resources/bin"

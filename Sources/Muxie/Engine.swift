@@ -20,6 +20,8 @@ struct Probe: Decodable {
             var codec_private_data: String?; var minimum_timestamp: Int64?
             var color_primaries: Int?; var color_transfer_characteristics: Int?; var max_content_light: Int?
             var max_luminance: Double?
+            /// MPEG program stream ids (DVD VOB): 0xBD private stream 1 with a sub-stream id, 0xC0+ MPEG audio, 0xE0 video.
+            var stream_id: Int?; var sub_stream_id: Int?
         }
         var id: Int; var type: String; var codec: String; var properties: Properties
     }
@@ -68,10 +70,14 @@ struct MediaSource: Identifiable, Equatable, Sendable, Codable {
     var id: UUID; var url: URL; var originURL: URL? = nil; var container: String; var byteSize: Int64
     /// Further files of the same source, appended after `url` (the extra clips of a Blu-ray main title).
     var appendedParts: [URL] = []
+    /// The DVD main title of a disc image: read from the image at export time (see DVDExtract).
+    var dvd: DVDTitlePlan? = nil
     var displayURL: URL { originURL ?? url }
 }
 struct ExportPlan: Sendable {
     var sources: [MediaSource]; var tracks: [MediaTrack]
+    /// Chapters for the output (OGM text), from a DVD title's navigation data.
+    var chapterFile: URL? = nil
     var orderedTracks: [MediaTrack] { sources.flatMap { source in tracks.filter { $0.sourceID == source.id && $0.enabled } } }
     func arguments(output: URL) -> [String] {
         buildArguments(output: output.path, includeChaptersFromPrimaryWhenEmpty: true)
@@ -114,6 +120,7 @@ struct ExportPlan: Sendable {
     /// Merge HandBrake output with untouched tracks from the original sources.
     func compressFinalizeArguments(output: URL, encodedURL: URL, encodedProbe: Probe) -> [String] {
         var args = ["--ui-language", "en_US", "--gui-mode", "-o", output.path]
+        if let chapterFile { args += ["--chapters", chapterFile.path] }
         var order: [String] = []
         var fileIndex = 0
         let encodedVideos = encodedProbe.tracks.filter { $0.type == "video" }
@@ -167,6 +174,7 @@ struct ExportPlan: Sendable {
 
     private func buildArguments(output: String, includeChaptersFromPrimaryWhenEmpty: Bool) -> [String] {
         var args = ["--ui-language", "en_US", "--gui-mode", "-o", output]
+        if let chapterFile { args += ["--chapters", chapterFile.path] }
         var order: [String] = []
         var fileIndex = 0
         for source in sources {
@@ -228,6 +236,7 @@ final class RunningJob: @unchecked Sendable {
         try action(); committed = true
     }
     var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return wasCancelled }
+    var paused: Bool { lock.lock(); defer { lock.unlock() }; return isPaused }
     func run(engine: URL, arguments: [String], progress: @escaping @Sendable (JobProgress) -> Void = { _ in }) throws -> (Int32, Data) {
         let p = Process(); p.executableURL = engine; p.arguments = arguments
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe; p.standardInput = FileHandle.nullDevice
@@ -284,13 +293,33 @@ enum Engine {
         guard !fm.fileExists(atPath: output.path) else { throw MuxError.message("The output already exists. Choose a different name.") }
         let destination = output.deletingLastPathComponent()
         try ExportSpace.verifySpace(mode: .mux, plan: plan, destination: destination)
+        // A DVD title is first copied out of the disc image (about the first half of the work).
+        let hasDisc = plan.sources.contains { $0.dvd != nil }
+        let discShare = hasDisc ? 0.45 : 0
+        let discStarted = Date()
+        let (plan, discFolder, discNote) = try DVDExtract.materialize(plan: plan, destination: destination, base: output.deletingPathExtension().lastPathComponent, job: job) { value in
+            var update = JobProgress.fraction(value * discShare)
+            update.phase = .prepare
+            if value >= 0.02 { update.etaSeconds = Date().timeIntervalSince(discStarted) * (1 - value) / value * 2 }
+            progress(update)
+        }
+        defer {
+            if let discFolder {
+                TempFileRegistry.unregister(discFolder)
+                try? fm.removeItem(at: discFolder)
+            }
+        }
         let staging = output.deletingLastPathComponent().appendingPathComponent("Muxie temp - \(output.deletingPathExtension().lastPathComponent) (\(UUID().uuidString.prefix(6))).partial.mkv")
         TempFileRegistry.register(staging)
         defer {
             TempFileRegistry.unregister(staging)
             try? fm.removeItem(at: staging)
         }
-        let result = try job.run(engine: engine, arguments: plan.arguments(output: staging), progress: progress)
+        let result = try job.run(engine: engine, arguments: plan.arguments(output: staging)) { update in
+            var scaled = update
+            scaled.value = discShare + update.value * (1 - discShare)
+            progress(scaled)
+        }
         guard result.0 <= 1 else { throw MuxError.message(String(decoding: result.1, as: UTF8.self)) }
         if job.cancelled { throw CancellationError() }
         let probe = try identify(staging, engine: engine, job: job)
@@ -302,6 +331,7 @@ enum Engine {
         }
         if job.cancelled { throw CancellationError() }
         try job.commit { try fm.moveItem(at: staging, to: output) }
-        return result.0 == 1 ? String(decoding: result.1, as: UTF8.self) : nil
+        let notes = [discNote, result.0 == 1 ? String(decoding: result.1, as: UTF8.self) : nil].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n\n")
     }
 }

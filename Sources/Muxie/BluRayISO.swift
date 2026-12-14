@@ -16,6 +16,9 @@ struct BluRayMount: Sendable, Equatable {
     var extraParts: [URL] = []
     var inputBytes: Int64
     var isDVD = false
+    /// DVD main title read from the IFO files; `mediaURL` is then a short probe copy of its start.
+    var dvd: DVDTitlePlan? = nil
+    var probeFolder: URL? = nil
 }
 
 enum BluRayISO {
@@ -94,20 +97,34 @@ enum BluRayISO {
         let mountPoint = attached.mountPoint
         let layout = classifyVolume(at: mountPoint)
         let clips: [URL]
+        var dvd: DVDTitlePlan?
+        var probeFolder: URL?
         do {
             switch layout {
             case .unknown:
                 throw MuxError.message("Unrecognized disc image.")
             case .dvd:
-                clips = try dvdMainTitle(under: mountPoint)
-                if clips.isEmpty { throw MuxError.message("No DVD title was found on this disc image.") }
+                let plan = try dvdMainTitle(iso: iso, mount: mountPoint)
+                let folder = fm.temporaryDirectory.appendingPathComponent("Muxie DVD probe \(UUID().uuidString)", isDirectory: true)
+                probeFolder = folder
+                // mkvmerge identifies the tracks from the start of the title; the full title is copied at export.
+                let head = try DVDExtract.extract(plan: plan, folder: folder, limitBytes: 48 << 20)
+                if head.scrambledPackets > 0 { throw MuxError.message("This DVD image is encrypted (CSS). Muxie does not decrypt discs.") }
+                dvd = plan
+                clips = [head.vob]
             case .bluRay:
                 clips = try mainClips(under: mountPoint)
                 if clips.isEmpty { throw MuxError.message("No Blu-ray playlist or feature file was found on this disc image.") }
             }
         } catch {
+            if let probeFolder { try? fm.removeItem(at: probeFolder) }
             detachDevice(device)
             throw error
+        }
+        if let dvd {
+            let mount = BluRayMount(isoURL: iso, mountPoint: mountPoint, device: device, mediaURL: clips[0], inputBytes: dvd.bytes, isDVD: true, dvd: dvd, probeFolder: probeFolder)
+            remember(mount)
+            return mount
         }
         let clipBytes = clips.reduce(Int64(0)) { $0 + fileBytes($1) }
         let isoBytes = (try? iso.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
@@ -120,23 +137,22 @@ enum BluRayISO {
         (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
     }
 
-    /// The VOB files of the largest DVD title set (`VTS_nn_1.VOB`, `VTS_nn_2.VOB`, …) in order; `VTS_nn_0.VOB` is the menu.
-    static func dvdMainTitle(under mount: URL) throws -> [URL] {
-        guard let videoTS = childDirectory(named: "VIDEO_TS", in: mount) else { return [] }
-        let entries = try fm.contentsOfDirectory(at: videoTS, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles])
-        var titleSets: [Int: [(part: Int, url: URL, bytes: Int64)]] = [:]
-        for url in entries {
-            let name = url.lastPathComponent.uppercased()
-            guard name.hasPrefix("VTS_"), name.hasSuffix(".VOB") else { continue }
-            let fields = name.dropFirst(4).dropLast(4).split(separator: "_")
-            guard fields.count == 2, let title = Int(fields[0]), let part = Int(fields[1]), part >= 1 else { continue }
-            titleSets[title, default: []].append((part, url, fileBytes(url)))
+    /// The DVD main title, chosen and laid out from the IFO navigation files (as a DVD player or MakeMKV does),
+    /// never from VOB file sizes: those can overlap or point past the end of the image.
+    static func dvdMainTitle(iso: URL, mount: URL) throws -> DVDTitlePlan {
+        guard let videoTS = childDirectory(named: "VIDEO_TS", in: mount) else { throw MuxError.message("No DVD title was found on this disc image.") }
+        func read(_ name: String) -> [UInt8]? {
+            guard let file = childFile(named: name, in: videoTS) ?? childFile(named: name.replacingOccurrences(of: ".IFO", with: ".BUP"), in: videoTS),
+                  let data = try? Data(contentsOf: file) else { return nil }
+            return [UInt8](data)
         }
-        let best = titleSets.max { lhs, rhs in
-            let l = lhs.value.reduce(Int64(0)) { $0 + $1.bytes }, r = rhs.value.reduce(Int64(0)) { $0 + $1.bytes }
-            return l != r ? l < r : lhs.key > rhs.key
-        }
-        return best?.value.sorted { $0.part < $1.part }.map(\.url) ?? []
+        guard let vmg = read("VIDEO_TS.IFO") else { throw MuxError.message("VIDEO_TS.IFO cannot be read from this disc image.") }
+        return try DVDVideo.mainTitle(iso: iso, vmg: vmg) { read(String(format: "VTS_%02d_0.IFO", $0)) }
+    }
+
+    private static func childFile(named name: String, in folder: URL) -> URL? {
+        guard let entries = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
+        return entries.first { $0.lastPathComponent.uppercased() == name }
     }
 
     private static func childDirectory(named name: String, in folder: URL) -> URL? {
@@ -163,6 +179,7 @@ enum BluRayISO {
     }
 
     static func detach(_ mount: BluRayMount) {
+        if let folder = mount.probeFolder { try? fm.removeItem(at: folder) }
         detachDevice(mount.device)
         forget(device: mount.device)
     }
