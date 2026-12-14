@@ -15,6 +15,17 @@ enum WorkspaceLayout {
     static let exportHeight: CGFloat = 138
     static let activityHeight: CGFloat = 72
     static let chromeAllowance: CGFloat = 60
+    /// Height the side inspector needs for a track's fields (padding 18 + header 41, then 14-point gaps between
+    /// Name 43, Language 43, divider, Default 18; audio and subtitles add the delay/drift block 94, subtitles Forced 18).
+    /// Shorter windows show the inspector as a sheet instead.
+    static func inspectorHeight(kind: String?) -> CGFloat {
+        let common: CGFloat = 36 + 41 + (14 + 43) + (14 + 43) + (14 + 1) + (14 + 18)
+        switch kind {
+        case "audio": return common + (14 + 94)
+        case "subtitles": return common + (14 + 94) + (14 + 18)
+        default: return common
+        }
+    }
 
     static func trackSectionHeight(rows: Int, pagination: Bool = false) -> CGFloat {
         let count = max(1, rows)
