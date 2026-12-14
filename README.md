@@ -8,7 +8,7 @@ Source: https://github.com/joey4wong/Muxie
 
 - **Track editor for MKV.** Open a video, add audio from another file, add SRT subtitle tracks or tracks from another video, choose which tracks go in, and edit each track's name, language, default flag and forced flag.
 - **Mux (lossless).** Copies tracks into a new MKV without re-encoding. Chapters, tags and attachments from the first file are kept, plus subtitle fonts from added files. Subtitles stay soft subtitles.
-- **Compress.** Re-encodes video to H.265 10-bit to make large files (for example a 22 to 30 GB Blu-ray) much smaller. Pick the encoder with the bolt button in the window toolbar (shown when Compress is selected):
+- **Compress.** Re-encodes video to H.265 10-bit to make large files (for example a 22 to 30 GB Blu-ray) much smaller, and writes an **MP4** that plays natively on iPhone, iPad, Apple TV, QuickTime and in browsers (HEVC tagged `hvc1`, index at the front for streaming). AAC audio is copied, other audio becomes AAC, the default audio track comes first, chapters are kept, and SRT/ASS subtitles become MP4 text subtitles (ASS styling is not kept). Picture subtitles (Blu-ray PGS, DVD VobSub) cannot go into MP4 and are left out with a note; use Mux to keep them in an MKV. Pick the encoder with the bolt button in the window toolbar (shown when Compress is selected):
   - **x265 (software, Best):** the default; slower, usually the smallest files and the best detail and film grain.
   - **Hardware (Apple VideoToolbox, Fast):** bolt on; uses the Mac's media engine. Much quicker and quieter, files come out larger.
   - 1080p sources stay 1080p and 4K stay 4K, constant frame rate, black bars kept, HDR10 preserved. Every checked audio track becomes AAC with the same channel layout (mono 96 kbps, stereo 192 kbps, 3 to 6 channels 384 kbps; 7.1 becomes 5.1). AAC tracks up to 5.1 are copied as they are. Checked subtitles are kept.
@@ -37,7 +37,7 @@ macOS 26 or later, Apple Silicon. Nothing else needs to be installed: Muxie.app 
 | Project | Used for | License |
 | --- | --- | --- |
 | [MKVToolNix](https://mkvtoolnix.download/) (`mkvmerge`) | Reading tracks and writing the MKV in Mux mode | GPL-2.0 |
-| [HandBrake](https://handbrake.fr/) (`HandBrakeCLI`) | Compress: video and audio re-encoding | GPL-2.0 |
+| [HandBrake](https://handbrake.fr/) (`HandBrakeCLI`) | Compress: video and audio re-encoding and writing the MP4 | GPL-2.0 |
 | [x265](https://www.x265.org/) (inside HandBrake) | Software H.265 encoder | GPL-2.0 |
 | Apple VideoToolbox | Hardware H.265 encoder (system framework, reached through HandBrake) | Apple system API |
 | [Sparkle](https://sparkle-project.org/) | In-app update checks | MIT |

@@ -126,7 +126,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         for track in compressModel.tracks { compressModel.boolBinding(track.id, \.enabled).wrappedValue = true }
         try check(compressModel.compressEligible && compressModel.canExport, "Compress is available for an H.264 source")
         compressModel.exportMode = .compress
-        let compressedURL = run.appendingPathComponent("H.265 compress.mkv")
+        let compressedURL = run.appendingPathComponent("H.265 compress.mp4")
         await compressModel.export(to: compressedURL)
         if !fm.fileExists(atPath: compressedURL.path) { throw MuxError.message("Compress failed: " + (compressModel.error ?? "no error reported")) }
         try check(fm.fileExists(atPath: compressedURL.path), "Compress produces an output file")
@@ -136,6 +136,13 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(Engine.hevcBitDepth(fromCodecPrivate: cv.properties.codec_private_data) == 10, "Compress: HEVC 10-bit output")
         try check(compressedProbe.tracks.filter { $0.type == "audio" }.allSatisfy { $0.codec.uppercased().contains("AAC") }, "Compress: audio is AAC")
         try check(compressedProbe.tracks.filter { $0.type == "subtitles" }.count == 1, "Compress: subtitle track kept")
+        let compressedSub = compressedProbe.tracks.first { $0.type == "subtitles" }
+        try check(compressedSub?.codec == "Timed Text" && compressedProbe.container.type == "MP4/QuickTime", "Compress: MP4 output with the SRT as MP4 timed text (\(compressedSub?.codec ?? "none"))")
+        let compressedBytes = Engine.fileEnds(compressedURL)
+        try check(compressedBytes.range(of: Data("hvc1".utf8)) != nil && compressedBytes.range(of: Data("hev1".utf8)) == nil, "Compress: HEVC is tagged hvc1 for Apple players")
+        let moovAt = compressedBytes.range(of: Data("moov".utf8))?.lowerBound ?? .max, mdatAt = compressedBytes.range(of: Data("mdat".utf8))?.lowerBound ?? 0
+        try check(moovAt < mdatAt, "Compress: MP4 index comes first so browsers can start playing before the download ends")
+        try check(Engine.hevcBitDepth(fromCodecPrivate: Engine.mp4HEVCConfigurationHex(fileURL: compressedURL)) == 10, "MP4 hvcC box gives the HEVC bit depth")
         try check(Engine.hevcBitDepth(fromCodecPrivate: "0102" + String(repeating: "00", count: 15) + "FAFA") == 10 && Engine.hevcBitDepth(fromCodecPrivate: "0101" + String(repeating: "00", count: 15) + "F8F8") == 8 && Engine.hevcBitDepth(fromCodecPrivate: nil) == nil && Engine.hevcBitDepth(fromCodecPrivate: "01") == nil, "HEVC bit depth is read from codec private data")
         // The file just produced is HEVC 10-bit <= 1080p, so compressing it again must not be offered.
         let again = AppModel()
@@ -148,7 +155,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         await silentCompress.importFiles([video])
         for track in silentCompress.tracks { silentCompress.boolBinding(track.id, \.enabled).wrappedValue = track.kind == "video" }
         silentCompress.exportMode = .compress
-        let silentCompressURL = run.appendingPathComponent("H.265 compress no audio.mkv")
+        let silentCompressURL = run.appendingPathComponent("H.265 compress no audio.mp4")
         await silentCompress.export(to: silentCompressURL)
         if !fm.fileExists(atPath: silentCompressURL.path) { throw MuxError.message("Compress without audio failed: " + (silentCompress.error ?? "no error reported")) }
         try check(try Engine.identify(silentCompressURL, engine: engine).tracks.filter { $0.type == "audio" }.isEmpty, "Compress accepts a project with no audio tracks")
@@ -157,7 +164,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         await letterboxModel.importFiles([fixture.appendingPathComponent("letterbox.mkv")])
         for track in letterboxModel.tracks { letterboxModel.boolBinding(track.id, \.enabled).wrappedValue = true }
         letterboxModel.exportMode = .compress
-        let letterboxURL = run.appendingPathComponent("letterbox compress.mkv")
+        let letterboxURL = run.appendingPathComponent("letterbox compress.mp4")
         await letterboxModel.export(to: letterboxURL)
         if !fm.fileExists(atPath: letterboxURL.path) { throw MuxError.message("Letterbox compress failed: " + (letterboxModel.error ?? "no error reported")) }
         let letterboxDims = try Engine.identify(letterboxURL, engine: engine).tracks.first { $0.type == "video" }?.properties.pixel_dimensions
@@ -184,12 +191,12 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(VideoHDR.dolbyVisionProfile(fileURL: fixture.appendingPathComponent("hdr10-4k.mkv")) == nil, "No DV found in a plain HDR10 file")
         try check(hdrModel.compressEligible, "Compress is offered for a 4K HEVC source")
         hdrModel.exportMode = .compress
-        let hdrURL = run.appendingPathComponent("hdr compress.mkv")
+        let hdrURL = run.appendingPathComponent("hdr compress.mp4")
         await hdrModel.export(to: hdrURL)
         if !fm.fileExists(atPath: hdrURL.path) { throw MuxError.message("HDR compress failed: " + (hdrModel.error ?? "no error reported")) }
         let hdrProps = try Engine.identify(hdrURL, engine: engine).tracks.first { $0.type == "video" }?.properties
         try check(hdrProps?.pixel_dimensions == "3840x2160" && hdrProps?.color_primaries == 9 && hdrProps?.color_transfer_characteristics == 16 && hdrProps?.max_content_light == 1000, "Compress keeps 4K HDR10 (BT.2020, PQ, MaxCLL)")
-        let compressCancelURL = run.appendingPathComponent("compress-cancelled.mkv")
+        let compressCancelURL = run.appendingPathComponent("compress-cancelled.mp4")
         let compressJob = RunningJob()
         let compressWitness = ProgressWitness()
         do {
@@ -246,7 +253,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         await dualAudioModel.importFiles([fixture.appendingPathComponent("dual-audio.mp4")])
         for track in dualAudioModel.tracks { dualAudioModel.boolBinding(track.id, \.enabled).wrappedValue = true }
         dualAudioModel.exportMode = .compress
-        let dualOut = run.appendingPathComponent("dual-audio-compress.mkv")
+        let dualOut = run.appendingPathComponent("dual-audio-compress.mp4")
         await dualAudioModel.export(to: dualOut)
         if !fm.fileExists(atPath: dualOut.path) { throw MuxError.message("Dual-audio compress failed: " + (dualAudioModel.error ?? "no error")) }
         let dualProbe = try Engine.identify(dualOut, engine: engine)
@@ -266,13 +273,16 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         }
         let dualSource = fixture.appendingPathComponent("dual-audio.mp4")
         let md5Source0 = try audioMD5(dualSource, 0), md5Source1 = try audioMD5(dualSource, 1)
-        try check(md5Source0.hasPrefix("MD5=") && md5Source0 == (try audioMD5(dualOut, 0)) && md5Source1 == (try audioMD5(dualOut, 1)), "AAC sources are copied bit for bit")
+        // MP4 puts the default audio track first, so compare the tracks regardless of order.
+        try check(md5Source0.hasPrefix("MD5=") && Set([md5Source0, md5Source1]) == Set([try audioMD5(dualOut, 0), try audioMD5(dualOut, 1)]), "AAC sources are copied bit for bit")
+        let defaultAudio = dualAudioModel.tracks.first { $0.kind == "audio" && $0.isDefault }
+        try check(dualProbe.tracks.first { $0.type == "audio" }?.properties.audio_channels == defaultAudio?.audioChannels, "Compress MP4: the default audio track comes first")
         // A non-AAC source (AC-3 5.1) is still re-encoded to AAC and keeps its six channels.
         let ac3Model = AppModel()
         await ac3Model.importFiles([fixture.appendingPathComponent("ac3-51.mkv")])
         for track in ac3Model.tracks { ac3Model.boolBinding(track.id, \.enabled).wrappedValue = true }
         ac3Model.exportMode = .compress
-        let ac3Out = run.appendingPathComponent("ac3 compress.mkv")
+        let ac3Out = run.appendingPathComponent("ac3 compress.mp4")
         await ac3Model.export(to: ac3Out)
         if !fm.fileExists(atPath: ac3Out.path) { throw MuxError.message("AC-3 compress failed: " + (ac3Model.error ?? "no error reported")) }
         let ac3Audio = try Engine.identify(ac3Out, engine: engine).tracks.filter { $0.type == "audio" }
@@ -283,10 +293,22 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         for track in delayModel.tracks { delayModel.boolBinding(track.id, \.enabled).wrappedValue = true }
         for track in delayModel.tracks where track.kind == "audio" { delayModel.intBinding(track.id, \.delayMs).wrappedValue = 1000 }
         delayModel.exportMode = .compress
-        let delayOut = run.appendingPathComponent("ac3 delay compress.mkv")
+        let delayOut = run.appendingPathComponent("ac3 delay compress.mp4")
         await delayModel.export(to: delayOut)
-        let delayStart = try Engine.identify(delayOut, engine: engine).tracks.first { $0.type == "audio" }?.properties.minimum_timestamp ?? 0
-        try check(abs(delayStart - 1_000_000_000) < 50_000_000, "Compress keeps a +1000 ms delay on a re-encoded audio track (got \(delayStart / 1_000_000) ms)")
+        // mkvmerge reports no start timestamps for MP4; ffmpeg's packet list gives the first audio timestamp.
+        func firstAudioMs(_ url: URL) throws -> Int {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FFMPEG"] ?? "/opt/homebrew/bin/ffmpeg")
+            process.arguments = ["-nostdin", "-v", "error", "-i", url.path, "-map", "0:a:0", "-c", "copy", "-f", "framecrc", "-"]
+            let pipe = Pipe(); process.standardOutput = pipe; process.standardError = FileHandle.nullDevice; process.standardInput = FileHandle.nullDevice
+            try process.run(); let data = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+            let lines = String(decoding: data, as: UTF8.self).components(separatedBy: .newlines)
+            let base = lines.first { $0.hasPrefix("#tb") }.flatMap { $0.split(separator: "/").last }.flatMap { Double($0.trimmingCharacters(in: .whitespaces)) } ?? 1000
+            let pts = lines.first { !$0.hasPrefix("#") && !$0.isEmpty }.flatMap { Double($0.split(separator: ",")[2].trimmingCharacters(in: .whitespaces)) } ?? -1
+            return Int((pts / base * 1000).rounded())
+        }
+        let delayStart = try firstAudioMs(delayOut)
+        try check(abs(delayStart - 1000) < 50, "Compress keeps a +1000 ms delay on a re-encoded audio track (got \(delayStart) ms)")
         // Argument list: per-track encoders, mixdowns and bitrates in order; AAC above 5.1 is encoded (to 5.1), not copied.
         let hbArgs = Engine.handbrakeArguments(input: URL(fileURLWithPath: "/in.mkv"), output: URL(fileURLWithPath: "/out.mkv"), profile: CompressProfile(height: 1080), sourceAudioChannels: [2, 6, 8, 6], sourceAudioIsAAC: [true, false, false, true])
         func hbValue(_ flag: String) -> String? { hbArgs.firstIndex(of: flag).map { hbArgs[$0 + 1] } }
@@ -332,11 +354,11 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         await modeQueue.importFiles([video, fixture.appendingPathComponent("English.srt")])
         for track in modeQueue.tracks { modeQueue.boolBinding(track.id, \.enabled).wrappedValue = true }
         modeQueue.exportMode = .compress
-        modeQueue.enqueueExport(to: run.appendingPathComponent("queue-compress.mkv"))
+        modeQueue.enqueueExport(to: run.appendingPathComponent("queue-compress.mp4"))
         await modeQueue.importFiles([video])
         enqueueEnabled(modeQueue, output: run.appendingPathComponent("queue-after-compress.mkv"))
         await modeQueue.waitForQueueIdle()
-        let compressedQueued = try Engine.identify(run.appendingPathComponent("queue-compress.mkv"), engine: engine)
+        let compressedQueued = try Engine.identify(run.appendingPathComponent("queue-compress.mp4"), engine: engine)
         try check(compressedQueued.tracks.first { $0.type == "video" }!.codec.uppercased().contains("HEVC"), "Queued compress job uses Compress mode")
         let muxQueued = try Engine.identify(run.appendingPathComponent("queue-after-compress.mkv"), engine: engine)
         try check(muxQueued.tracks.first { $0.type == "video" }!.codec.uppercased().contains("AVC"), "Following queued job uses Mux mode")

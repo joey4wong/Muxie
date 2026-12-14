@@ -139,14 +139,55 @@ extension Engine {
         return Int(bytes[17] & 7) + 8
     }
 
+    /// The first and last 16 MB of a file: an MP4 index (moov) sits at one end.
+    static func fileEnds(_ url: URL, window: Int = 16 << 20) -> Data {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
+        defer { try? handle.close() }
+        var data = (try? handle.read(upToCount: window)) ?? Data()
+        if let size = try? handle.seekToEnd(), size > UInt64(window) {
+            try? handle.seek(toOffset: max(UInt64(window), size - UInt64(window)))
+            data.append((try? handle.readToEnd()) ?? Data())
+        }
+        return data
+    }
+
+    /// The HEVC decoder configuration record of an MP4 (its `hvcC` box) as hex, the form mkvmerge prints for MKV.
+    /// mkvmerge reports no codec private data for MP4, so Muxie reads the box itself.
+    static func mp4HEVCConfigurationHex(fileURL: URL) -> String? {
+        let data = [UInt8](fileEnds(fileURL))
+        let tag: [UInt8] = Array("hvcC".utf8)
+        var i = 4
+        while i + 4 <= data.count {
+            if data[i] == tag[0], data[i + 1] == tag[1], data[i + 2] == tag[2], data[i + 3] == tag[3] {
+                let size = Int(data[i - 4]) << 24 | Int(data[i - 3]) << 16 | Int(data[i - 2]) << 8 | Int(data[i - 1])
+                let end = i - 4 + size
+                if size > 8 + 22, end <= data.count, data[i + 4] == 1 {
+                    return data[(i + 4)..<end].map { String(format: "%02X", $0) }.joined()
+                }
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    /// Whether an MP4 carries HDR10 static metadata (mastering display or content light level boxes).
+    static func mp4HasHDRMastering(fileURL: URL) -> Bool {
+        let data = fileEnds(fileURL)
+        return ["mdcv", "clli", "SmDm", "CoLL"].contains { data.range(of: Data($0.utf8)) != nil }
+    }
+
     /// AAC sources with at most 5.1 channels are copied untouched (no generation loss, no encode time).
     static func audioIsCopied(channels: Int, isAAC: Bool) -> Bool { isAAC && channels <= CompressSettings.maxAACChannels }
 
-    static func handbrakeArguments(input: URL, output: URL, profile: CompressProfile, encoder: CompressEncoder = .hardware, quality: CompressQuality = CompressQuality(), videoBitrateKbps: Int? = nil, deinterlace: Bool = false, sourceAudioChannels: [Int], sourceAudioIsAAC: [Bool] = []) -> [String] {
+    /// HandBrake writes the final MP4: `--optimize` puts the index first so browsers can start playing at once,
+    /// text subtitles become MP4 timed text (tx3g), chapters are kept, and HEVC is tagged hvc1 for Apple players.
+    static func handbrakeArguments(input: URL, output: URL, profile: CompressProfile, encoder: CompressEncoder = .hardware, quality: CompressQuality = CompressQuality(), videoBitrateKbps: Int? = nil, deinterlace: Bool = false, sourceAudioChannels: [Int], sourceAudioIsAAC: [Bool] = [], subtitleCount: Int = 0, defaultSubtitle: Int? = nil) -> [String] {
         var args = [
             "--input", input.path,
             "--output", output.path,
-            "--format", "av_mkv",
+            "--format", "av_mp4",
+            "--optimize",
+            "--markers",
             "--encoder", encoder.handbrakeEncoder,
             "--encoder-profile", CompressSettings.encoderProfile,
         ]
@@ -171,8 +212,13 @@ extension Engine {
             "--maxHeight", String(profile.maxHeight),
             "--cfr",
             "--crop-mode", "none",
-            "--subtitle", "none",
         ]
+        if subtitleCount == 0 {
+            args += ["--subtitle", "none"]
+        } else {
+            args += ["--subtitle", (1...subtitleCount).map(String.init).joined(separator: ",")]
+            args.append(defaultSubtitle.map { "--subtitle-default=\($0)" } ?? "--subtitle-default=none")
+        }
         if deinterlace { args += ["--comb-detect", "--decomb"] }
         if sourceAudioChannels.isEmpty {
             args += ["--audio", "none"]
@@ -226,11 +272,10 @@ extension Engine {
             }
         }
         let remuxStaging = destination.appendingPathComponent("Muxie temp - \(base) (remux \(tag)).partial.mkv")
-        let encodeStaging = destination.appendingPathComponent("Muxie temp - \(base) (encode \(tag)).partial.mkv")
-        let finalStaging = destination.appendingPathComponent("Muxie temp - \(base) (finalize \(tag)).partial.mkv")
-        for url in [remuxStaging, encodeStaging, finalStaging] { TempFileRegistry.register(url) }
+        let encodeStaging = destination.appendingPathComponent("Muxie temp - \(base) (encode \(tag)).partial.mp4")
+        for url in [remuxStaging, encodeStaging] { TempFileRegistry.register(url) }
         defer {
-            for url in [remuxStaging, encodeStaging, finalStaging] {
+            for url in [remuxStaging, encodeStaging] {
                 TempFileRegistry.unregister(url)
                 try? fm.removeItem(at: url)
             }
@@ -267,10 +312,13 @@ extension Engine {
             }
             videoBitrate = kbps
         }
-        let hbArgs = handbrakeArguments(input: remuxStaging, output: encodeStaging, profile: profile, encoder: encoder, quality: quality, videoBitrateKbps: videoBitrate, deinterlace: sourceHeight <= 576 && isMPEG2, sourceAudioChannels: sourceAudioChannels, sourceAudioIsAAC: sourceAudioIsAAC)
+        let subtitleCount = remuxProbe.tracks.filter { $0.type == "subtitles" }.count
+        let wantedSubtitles = plan.compressTracks.filter { $0.kind == "subtitles" }
+        let defaultSubtitle = wantedSubtitles.firstIndex(where: \.isDefault).map { $0 + 1 }
+        let hbArgs = handbrakeArguments(input: remuxStaging, output: encodeStaging, profile: profile, encoder: encoder, quality: quality, videoBitrateKbps: videoBitrate, deinterlace: sourceHeight <= 576 && isMPEG2, sourceAudioChannels: sourceAudioChannels, sourceAudioIsAAC: sourceAudioIsAAC, subtitleCount: subtitleCount, defaultSubtitle: defaultSubtitle)
         let hbResult = try job.runHandBrake(engine: handbrake, arguments: hbArgs) { update in
             var scaled = update
-            scaled.value = 0.10 + update.value * 0.82
+            scaled.value = 0.10 + update.value * 0.88
             scaled.phase = .encode
             progress(scaled)
         }
@@ -292,7 +340,7 @@ extension Engine {
         guard vcodec.contains("HEVC") || vcodec.contains("H.265") else {
             throw MuxError.message("Compressed output video codec verification failed.")
         }
-        guard hevcBitDepth(fromCodecPrivate: video.properties.codec_private_data) == 10 else {
+        guard hevcBitDepth(fromCodecPrivate: video.properties.codec_private_data ?? mp4HEVCConfigurationHex(fileURL: encodeStaging)) == 10 else {
             throw MuxError.message("Compressed output is not 10-bit.")
         }
         if let dims = video.properties.pixel_dimensions, let height = Int(dims.split(separator: "x").last ?? ""), height > profile.maxHeight {
@@ -322,45 +370,47 @@ extension Engine {
         if let discNote { notes.append(discNote) }
         let sourceVideo = remuxProbe.tracks.first(where: { $0.type == "video" })?.properties
         let hadMastering = sourceVideo?.max_luminance != nil || sourceVideo?.max_content_light != nil
-        let keptMastering = video.properties.max_luminance != nil || video.properties.max_content_light != nil
+        let keptMastering = video.properties.max_luminance != nil || video.properties.max_content_light != nil || mp4HasHDRMastering(fileURL: encodeStaging)
         if hdrSource == 16, hadMastering, !keptMastering {
             notes.append("The HDR10 mastering metadata (mastering display and MaxCLL) was not kept. Players fall back to default brightness mapping.")
         }
-        let finalizeArgs = plan.compressFinalizeArguments(output: finalStaging, encodedURL: encodeStaging, encodedProbe: encodedProbe)
-        let finalizeResult = try job.run(engine: mkvmerge, arguments: finalizeArgs) { update in
-            var scaled = update
-            scaled.value = 0.92 + update.value * 0.08
-            scaled.phase = .finalize
-            progress(scaled)
-        }
-        guard finalizeResult.0 <= 1 else { throw MuxError.message(String(decoding: finalizeResult.1, as: UTF8.self)) }
-        if job.cancelled { throw CancellationError() }
-        let probe = try identify(finalStaging, engine: mkvmerge, job: job)
-        let expected = plan.orderedTracks
-        guard probe.tracks.count == expected.count else {
+        let probe = encodedProbe
+        let expected = plan.compressTracks
+        let outputTracks = probe.tracks.filter { ["video", "audio", "subtitles"].contains($0.type) }
+        guard outputTracks.count == expected.count else {
             throw MuxError.message("Output track count verification failed. No output was saved.")
         }
-        for (actual, wanted) in zip(probe.tracks, expected) {
+        for (actual, wanted) in zip(outputTracks, expected) {
             let typeOK = actual.type == wanted.kind
-            let nameOK = (actual.properties.track_name ?? "") == wanted.name
-            let defaultOK = (actual.properties.default_track ?? false) == wanted.isDefault
-            let forcedOK = (actual.properties.forced_track ?? false) == wanted.isForced
-            let codecOK = wanted.kind != "video" ? (actual.codec == wanted.codec || wanted.kind == "audio" && actual.codec.uppercased().contains("AAC")) : actual.codec.uppercased().contains("HEVC")
-            guard typeOK && nameOK && defaultOK && forcedOK && codecOK else {
+            // MP4 keeps audio and subtitle names (handler names); a video track has none.
+            let nameOK = wanted.kind == "video" || wanted.name.isEmpty || (actual.properties.track_name ?? "") == wanted.name
+            let codecOK: Bool
+            switch wanted.kind {
+            case "video": codecOK = actual.codec.uppercased().contains("HEVC")
+            case "audio": codecOK = actual.codec.uppercased().contains("AAC")
+            default: codecOK = true
+            }
+            guard typeOK && nameOK && codecOK else {
                 throw MuxError.message("Output track verification failed. No output was saved.")
             }
-            guard LanguageTag.matches(wanted: wanted.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
+            guard wanted.kind == "video" || LanguageTag.matches(wanted: wanted.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
                 throw MuxError.message("Output track language verification failed. No output was saved.")
             }
         }
+        let dropped = plan.droppedPictureSubtitles
+        if !dropped.isEmpty {
+            notes.append(dropped.count == 1
+                ? "1 picture subtitle (\(dropped[0].codec)) was left out: MP4 can only carry text subtitles such as SRT. Use Mux to keep it in an MKV."
+                : "\(dropped.count) picture subtitles (\(Set(dropped.map(\.codec)).sorted().joined(separator: ", "))) were left out: MP4 can only carry text subtitles such as SRT. Use Mux to keep them in an MKV.")
+        }
         if let wantedDV = plan.orderedTracks.first(where: { $0.kind == "video" })?.dolbyVisionProfile,
-           VideoHDR.dolbyVisionProfile(fileURL: finalStaging) == nil {
+           VideoHDR.dolbyVisionProfile(fileURL: encodeStaging) == nil {
             notes.append(wantedDV == 5
                 ? "Dolby Vision Profile 5 was not kept, so the colours in this file will be wrong. Use Mux for this video."
                 : "Dolby Vision (Profile \(wantedDV)) was not kept. The file plays as HDR10.")
         }
         if job.cancelled { throw CancellationError() }
-        try job.commit { try fm.moveItem(at: finalStaging, to: output) }
+        try job.commit { try fm.moveItem(at: encodeStaging, to: output) }
         return notes.isEmpty ? nil : notes.joined(separator: "\n\n")
     }
 
