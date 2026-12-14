@@ -133,7 +133,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let compressedProbe = try Engine.identify(compressedURL, engine: engine)
         let cv = compressedProbe.tracks.first { $0.type == "video" }!
         try check((cv.codec.uppercased().contains("HEVC") || cv.codec.uppercased().contains("H.265")) && (cv.properties.pixel_dimensions.flatMap { Int($0.split(separator: "x").last ?? "") } ?? 9999) <= 1080, "Compress: HEVC output within 1080p")
-        try check(Engine.hevcBitDepth(fromCodecPrivate: cv.properties.codec_private_data) == 10, "Compress: HEVC 10-bit output")
+        try check(Engine.hevcBitDepth(fromCodecPrivate: cv.properties.codec_private_data ?? Engine.mp4HEVCConfigurationHex(fileURL: compressedURL)) == 10, "Compress: HEVC 10-bit output")
         try check(compressedProbe.tracks.filter { $0.type == "audio" }.allSatisfy { $0.codec.uppercased().contains("AAC") }, "Compress: audio is AAC")
         try check(compressedProbe.tracks.filter { $0.type == "subtitles" }.count == 1, "Compress: subtitle track kept")
         let compressedSub = compressedProbe.tracks.first { $0.type == "subtitles" }
