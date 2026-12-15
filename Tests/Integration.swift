@@ -146,15 +146,15 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(moovAt < mdatAt, "Compress: MP4 index comes first so browsers can start playing before the download ends")
         try check(Engine.hevcBitDepth(fromCodecPrivate: Engine.mp4HEVCConfigurationHex(fileURL: compressedURL)) == 10, "MP4 hvcC box gives the HEVC bit depth")
         try check(Engine.hevcBitDepth(fromCodecPrivate: "0102" + String(repeating: "00", count: 15) + "FAFA") == 10 && Engine.hevcBitDepth(fromCodecPrivate: "0101" + String(repeating: "00", count: 15) + "F8F8") == 8 && Engine.hevcBitDepth(fromCodecPrivate: nil) == nil && Engine.hevcBitDepth(fromCodecPrivate: "01") == nil, "HEVC bit depth is read from codec private data")
-        // HandBrake can drop a re-encoded track's display name while keeping the audio intact.
+        // HandBrake drops generic source names such as "Stereo"; Compress passes the chosen names explicitly.
         let namedStereo = AppModel()
         await namedStereo.importFiles([fixture.appendingPathComponent("named-stereo.mkv")])
         try check(namedStereo.tracks.first { $0.kind == "audio" }?.name == "Stereo", "Regression fixture has a named AC-3 stereo track")
         let namedOut = run.appendingPathComponent("named stereo compress.mp4")
         let namedWarning = try Engine.exportCompressed(plan: ExportPlan(sources: namedStereo.sources, tracks: namedStereo.tracks), output: namedOut, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob(), encoder: .software) { _ in }
         let namedAudio = try Engine.identify(namedOut, engine: engine).tracks.filter { $0.type == "audio" }
-        try check(namedAudio.count == 1 && namedAudio[0].codec.contains("AAC") && namedAudio[0].properties.audio_channels == 2 && namedAudio[0].properties.language == "jpn", "Compress saves Japanese stereo audio even when its display name changes")
-        try check(namedAudio[0].properties.track_name != "Stereo" && namedWarning?.contains("\"Stereo\"") == true && namedWarning?.contains("audio track") == true, "Compress reports a changed audio name as a warning")
+        try check(namedAudio.count == 1 && namedAudio[0].codec.contains("AAC") && namedAudio[0].properties.audio_channels == 2 && namedAudio[0].properties.language == "jpn", "Compress re-encodes a named AC-3 stereo track to Japanese stereo AAC")
+        try check(namedAudio[0].properties.track_name == "Stereo" && namedWarning == nil, "Compress keeps a generic audio name such as Stereo, without a warning")
 
         // The file just produced is HEVC 10-bit <= 1080p, so compressing it again must not be offered.
         let again = AppModel()
@@ -324,6 +324,9 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         // Argument list: per-track encoders, mixdowns and bitrates in order; AAC above 5.1 is encoded (to 5.1), not copied.
         let hbArgs = Engine.handbrakeArguments(input: URL(fileURLWithPath: "/in.mkv"), output: URL(fileURLWithPath: "/out.mkv"), profile: CompressProfile(height: 1080), sourceAudioChannels: [2, 6, 8, 6], sourceAudioIsAAC: [true, false, false, true])
         func hbValue(_ flag: String) -> String? { hbArgs.firstIndex(of: flag).map { hbArgs[$0 + 1] } }
+        let namedArgs = Engine.handbrakeArguments(input: URL(fileURLWithPath: "/in.mkv"), output: URL(fileURLWithPath: "/out.mkv"), profile: CompressProfile(height: 1080), sourceAudioChannels: [2, 2], audioNames: ["Stereo", ""])
+        let commaArgs = Engine.handbrakeArguments(input: URL(fileURLWithPath: "/in.mkv"), output: URL(fileURLWithPath: "/out.mkv"), profile: CompressProfile(height: 1080), sourceAudioChannels: [2, 2], audioNames: ["Stereo", "Director, commentary"])
+        try check(namedArgs.firstIndex(of: "--aname").map { namedArgs[$0 + 1] } == "Stereo," && !commaArgs.contains("--aname") && !hbArgs.contains("--aname"), "Compress passes audio names to HandBrake, except when a name has a comma")
         try check(hbValue("--aencoder") == "copy:aac,av_aac,av_aac,copy:aac" && hbValue("--ab") == "192,384,384,384" && hbValue("--mixdown") == "stereo,none,5point1,none" && hbValue("--audio-fallback") == "av_aac", "Compress audio arguments: copy AAC, encode the rest, 7.1 at 384 kbps as 5.1")
         try check(hbArgs.contains("vt_h265_10bit") && hbArgs.contains("--subtitle") && hbValue("--subtitle") == "none" && !hbArgs.contains("--encopts") && hbValue("--encoder-preset") == "quality" && hbValue("--enable-hw-decoding") == "videotoolbox", "Compress video arguments use VideoToolbox H.265 10-bit with hardware decoding, without x265 options")
         try check(hbArgs.contains("--vfr") && !hbArgs.contains("--cfr") && !hbArgs.contains("--rate"), "Compress preserves source frame timestamps instead of forcing a header-derived constant frame rate")
