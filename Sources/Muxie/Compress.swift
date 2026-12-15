@@ -189,7 +189,7 @@ extension Engine {
 
     /// HandBrake writes the final MP4: `--optimize` puts the index first so browsers can start playing at once,
     /// text subtitles become MP4 timed text (tx3g), chapters are kept, and HEVC is tagged hvc1 for Apple players.
-    static func handbrakeArguments(input: URL, output: URL, profile: CompressProfile, encoder: CompressEncoder = .hardware, quality: CompressQuality = CompressQuality(), videoBitrateKbps: Int? = nil, deinterlace: Bool = false, sourceAudioChannels: [Int], sourceAudioIsAAC: [Bool] = [], subtitleCount: Int = 0, defaultSubtitle: Int? = nil) -> [String] {
+    static func handbrakeArguments(input: URL, output: URL, profile: CompressProfile, encoder: CompressEncoder = .hardware, quality: CompressQuality = CompressQuality(), videoBitrateKbps: Int? = nil, deinterlace: Bool = false, sourceAudioChannels: [Int], sourceAudioIsAAC: [Bool] = [], subtitleCount: Int = 0, defaultSubtitle: Int? = nil, audioNames: [String] = []) -> [String] {
         var args = [
             "--input", input.path,
             "--output", output.path,
@@ -245,6 +245,12 @@ extension Engine {
             }.joined(separator: ",")
             // The fallback matters: HandBrake's default fallback for a track that cannot be copied is AC-3.
             args += ["--aencoder", encoders, "--audio-fallback", "av_aac", "--mixdown", mixdowns, "--ab", bitrates]
+            // HandBrake drops source names that look like a channel layout ("Stereo", "Mono", ...), so set the
+            // names Muxie chose explicitly. --aname has no comma escape; with a comma in any name, leave naming to
+            // HandBrake, which keeps such (non-generic) names by default.
+            if audioNames.count == sourceAudioChannels.count, audioNames.contains(where: { !$0.isEmpty }), !audioNames.contains(where: { $0.contains(",") }) {
+                args += ["--aname", audioNames.joined(separator: ",")]
+            }
         }
         return args
     }
@@ -326,7 +332,7 @@ extension Engine {
         let subtitleCount = remuxProbe.tracks.filter { $0.type == "subtitles" }.count
         let wantedSubtitles = plan.compressTracks.filter { $0.kind == "subtitles" }
         let defaultSubtitle = wantedSubtitles.firstIndex(where: \.isDefault).map { $0 + 1 }
-        let hbArgs = handbrakeArguments(input: remuxStaging, output: encodeStaging, profile: profile, encoder: encoder, quality: quality, videoBitrateKbps: videoBitrate, deinterlace: sourceHeight <= 576 && isMPEG2, sourceAudioChannels: sourceAudioChannels, sourceAudioIsAAC: sourceAudioIsAAC, subtitleCount: subtitleCount, defaultSubtitle: defaultSubtitle)
+        let hbArgs = handbrakeArguments(input: remuxStaging, output: encodeStaging, profile: profile, encoder: encoder, quality: quality, videoBitrateKbps: videoBitrate, deinterlace: sourceHeight <= 576 && isMPEG2, sourceAudioChannels: sourceAudioChannels, sourceAudioIsAAC: sourceAudioIsAAC, subtitleCount: subtitleCount, defaultSubtitle: defaultSubtitle, audioNames: sourceAudioTracks.map { $0.properties.track_name ?? "" })
         let hbResult = try job.runHandBrake(engine: handbrake, arguments: hbArgs) { update in
             var scaled = update
             scaled.value = 0.10 + update.value * 0.88
@@ -391,21 +397,32 @@ extension Engine {
         guard outputTracks.count == expected.count else {
             throw MuxError.message("Output track count verification failed. No output was saved.")
         }
-        for (actual, wanted) in zip(outputTracks, expected) {
+        for (index, pair) in zip(outputTracks, expected).enumerated() {
+            let (actual, wanted) = pair
             let typeOK = actual.type == wanted.kind
-            // MP4 keeps audio and subtitle names (handler names); a video track has none.
-            let nameOK = wanted.kind == "video" || wanted.name.isEmpty || (actual.properties.track_name ?? "") == wanted.name
             let codecOK: Bool
             switch wanted.kind {
             case "video": codecOK = actual.codec.uppercased().contains("HEVC")
             case "audio": codecOK = actual.codec.uppercased().contains("AAC")
             default: codecOK = true
             }
-            guard typeOK && nameOK && codecOK else {
+            guard typeOK && codecOK else {
                 throw MuxError.message("Output track verification failed. No output was saved.")
             }
             guard wanted.kind == "video" || LanguageTag.matches(wanted: wanted.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
                 throw MuxError.message("Output track language verification failed. No output was saved.")
+            }
+            // A display name can change when HandBrake writes MP4 handler names.
+            // The track itself was verified above; do not discard completed video over a label.
+            let actualName = actual.properties.track_name ?? ""
+            if wanted.kind != "video", !wanted.name.isEmpty, actualName != wanted.name {
+                let kind = wanted.kind == "audio" ? "audio" : "subtitle"
+                let location = "\(kind) track (output track \(index + 1))"
+                if actualName.isEmpty {
+                    notes.append("The name \"\(wanted.name)\" was not kept for the \(location). The track is still in the MP4.")
+                } else {
+                    notes.append("The \(location) was renamed from \"\(wanted.name)\" to \"\(actualName)\". The track is still in the MP4.")
+                }
             }
         }
         let dropped = plan.droppedPictureSubtitles

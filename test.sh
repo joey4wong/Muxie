@@ -42,6 +42,9 @@ done
 # AC-3 5.1 source: a non-AAC track that Compress must re-encode.
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=24' -f lavfi -i 'sine=frequency=300:sample_rate=48000' -t 3 \
   -filter_complex '[1:a]aformat=sample_fmts=fltp:channel_layouts=5.1[a]' -map 0:v -map '[a]' -c:v libx264 -pix_fmt yuv420p -c:a ac3 "$T/ac3-51.mkv"
+# Named AC-3 stereo reproduces the late MP4 verification failure if the title is lost.
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 2 \
+  -c:v mpeg2video -c:a ac3 -ac 2 -metadata:s:a:0 title=Stereo -metadata:s:a:0 language=jpn "$T/named-stereo.mkv"
 # Stereo + 5.1 audio for compress channel-layout tests.
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -f lavfi -i 'sine=frequency=330:sample_rate=48000' -t 4 \
   -filter_complex '[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo[a0];[2:a]aformat=sample_fmts=fltp:channel_layouts=5.1[a1]' \
