@@ -8,16 +8,45 @@ import AppKit
 struct QueueStripView: View {
     @EnvironmentObject var model: AppModel
     private let rowHeight: CGFloat = 46
+    private let rowSpacing: CGFloat = 6
+    @State private var showingAllJobs = false
+
+    private func listHeight(_ count: Int) -> CGFloat {
+        CGFloat(count) * rowHeight + CGFloat(max(0, count - 1)) * rowSpacing
+    }
+
     var body: some View {
         if !model.queueJobs.isEmpty {
-            let visibleRows = min(model.queueJobs.count, 3)
-            ScrollView {
-                VStack(spacing: 6) {
-                    ForEach(model.queueJobs) { job in queueRow(job) }
+            VStack(spacing: 6) {
+                if model.queueJobs.count > 3 {
+                    HStack {
+                        Text("Exports (\(model.queueJobs.count))")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Show All") { showingAllJobs = true }
+                            .buttonStyle(NeutralGlassButtonStyle())
+                            .popover(isPresented: $showingAllJobs, arrowEdge: .bottom) {
+                                VStack(spacing: 8) {
+                                    Text("All Exports (\(model.queueJobs.count))")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    ScrollView {
+                                        LazyVStack(spacing: rowSpacing) {
+                                            ForEach(model.queueJobs) { job in queueRow(job) }
+                                        }
+                                    }
+                                    .scrollIndicators(.visible)
+                                    .frame(height: listHeight(min(model.queueJobs.count, 6)))
+                                }
+                                .padding(12).frame(width: 650)
+                            }
+                    }
+                    .padding(.horizontal, 2)
+                }
+                VStack(spacing: rowSpacing) {
+                    ForEach(Array(model.queueJobs.prefix(3))) { job in queueRow(job) }
                 }
             }
-            .scrollIndicators(.hidden)
-            .frame(height: CGFloat(visibleRows) * rowHeight + CGFloat(visibleRows - 1) * 6)
             .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
         }
     }
