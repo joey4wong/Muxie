@@ -24,6 +24,8 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let trackScreenText = try runtimeFiles.filter { $0.lastPathComponent != "QueuePanel.swift" }.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
         try check(!runtimeText.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }) && !runtimeText.contains("chooseEngine") && !runtimeText.contains("enginePath") && !runtimeText.contains("sidebar"), "English-only runtime source, no sidebar or engine chooser")
         try check(!trackScreenText.contains("ScrollView") && !runtimeText.contains("glassProminent") && !runtimeText.contains("height * 0.70"), "No track scrolling, fractional clipping or saturated prominent buttons")
+        let queueViewText = try String(contentsOf: sourceFolder.appendingPathComponent("QueuePanel.swift"), encoding: .utf8)
+        try check(queueViewText.contains("Exports (\\(model.queueJobs.count))") && queueViewText.contains("Button(\"Show All\")") && queueViewText.contains("ForEach(model.queueJobs)") && queueViewText.contains(".scrollIndicators(.visible)"), "Overflow queue exposes all jobs and a visible scroll indicator")
         let layoutSizes = (1...6).map { WorkspaceLayout.minimumContentHeight(rows: $0) }
         try check(zip(layoutSizes, layoutSizes.dropFirst()).allSatisfy { $1 - $0 == WorkspaceLayout.rowHeight + WorkspaceLayout.rowSpacing }, "Minimum height increases by exactly one complete row per track")
         let projectFolder = sourceFolder.deletingLastPathComponent().deletingLastPathComponent()
