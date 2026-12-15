@@ -146,6 +146,16 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(moovAt < mdatAt, "Compress: MP4 index comes first so browsers can start playing before the download ends")
         try check(Engine.hevcBitDepth(fromCodecPrivate: Engine.mp4HEVCConfigurationHex(fileURL: compressedURL)) == 10, "MP4 hvcC box gives the HEVC bit depth")
         try check(Engine.hevcBitDepth(fromCodecPrivate: "0102" + String(repeating: "00", count: 15) + "FAFA") == 10 && Engine.hevcBitDepth(fromCodecPrivate: "0101" + String(repeating: "00", count: 15) + "F8F8") == 8 && Engine.hevcBitDepth(fromCodecPrivate: nil) == nil && Engine.hevcBitDepth(fromCodecPrivate: "01") == nil, "HEVC bit depth is read from codec private data")
+        // HandBrake can drop a re-encoded track's display name while keeping the audio intact.
+        let namedStereo = AppModel()
+        await namedStereo.importFiles([fixture.appendingPathComponent("named-stereo.mkv")])
+        try check(namedStereo.tracks.first { $0.kind == "audio" }?.name == "Stereo", "Regression fixture has a named AC-3 stereo track")
+        let namedOut = run.appendingPathComponent("named stereo compress.mp4")
+        let namedWarning = try Engine.exportCompressed(plan: ExportPlan(sources: namedStereo.sources, tracks: namedStereo.tracks), output: namedOut, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob(), encoder: .software) { _ in }
+        let namedAudio = try Engine.identify(namedOut, engine: engine).tracks.filter { $0.type == "audio" }
+        try check(namedAudio.count == 1 && namedAudio[0].codec.contains("AAC") && namedAudio[0].properties.audio_channels == 2 && namedAudio[0].properties.language == "jpn", "Compress saves Japanese stereo audio even when its display name changes")
+        try check(namedAudio[0].properties.track_name != "Stereo" && namedWarning?.contains("\"Stereo\"") == true && namedWarning?.contains("audio track") == true, "Compress reports a changed audio name as a warning")
+
         // The file just produced is HEVC 10-bit <= 1080p, so compressing it again must not be offered.
         let again = AppModel()
         await again.importFiles([compressedURL])

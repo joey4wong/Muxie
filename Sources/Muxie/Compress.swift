@@ -391,21 +391,32 @@ extension Engine {
         guard outputTracks.count == expected.count else {
             throw MuxError.message("Output track count verification failed. No output was saved.")
         }
-        for (actual, wanted) in zip(outputTracks, expected) {
+        for (index, pair) in zip(outputTracks, expected).enumerated() {
+            let (actual, wanted) = pair
             let typeOK = actual.type == wanted.kind
-            // MP4 keeps audio and subtitle names (handler names); a video track has none.
-            let nameOK = wanted.kind == "video" || wanted.name.isEmpty || (actual.properties.track_name ?? "") == wanted.name
             let codecOK: Bool
             switch wanted.kind {
             case "video": codecOK = actual.codec.uppercased().contains("HEVC")
             case "audio": codecOK = actual.codec.uppercased().contains("AAC")
             default: codecOK = true
             }
-            guard typeOK && nameOK && codecOK else {
+            guard typeOK && codecOK else {
                 throw MuxError.message("Output track verification failed. No output was saved.")
             }
             guard wanted.kind == "video" || LanguageTag.matches(wanted: wanted.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
                 throw MuxError.message("Output track language verification failed. No output was saved.")
+            }
+            // A display name can change when HandBrake writes MP4 handler names.
+            // The track itself was verified above; do not discard completed video over a label.
+            let actualName = actual.properties.track_name ?? ""
+            if wanted.kind != "video", !wanted.name.isEmpty, actualName != wanted.name {
+                let kind = wanted.kind == "audio" ? "audio" : "subtitle"
+                let location = "\(kind) track (output track \(index + 1))"
+                if actualName.isEmpty {
+                    notes.append("The name \"\(wanted.name)\" was not kept for the \(location). The track is still in the MP4.")
+                } else {
+                    notes.append("The \(location) was renamed from \"\(wanted.name)\" to \"\(actualName)\". The track is still in the MP4.")
+                }
             }
         }
         let dropped = plan.droppedPictureSubtitles
