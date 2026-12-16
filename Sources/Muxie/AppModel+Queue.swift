@@ -160,6 +160,7 @@ extension AppModel {
         } catch is CancellationError {
             self[job: jobID].state = .cancelled
             progress = 0
+            schedulePersistedSave()
             return
         } catch {
             self[job: jobID].state = .failed(error.localizedDescription)
