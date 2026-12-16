@@ -18,11 +18,17 @@ enum WorkspaceLayout {
     /// Height the side inspector needs for a track's fields (padding 18 + header 41, then 14-point gaps between
     /// Name 43, Language 43, divider, Default 18; audio and subtitles add the delay/drift block 94, subtitles Forced 18).
     /// Shorter windows show the inspector as a sheet instead.
-    static func inspectorHeight(kind: String?) -> CGFloat {
-        let common: CGFloat = 36 + 41 + (14 + 43) + (14 + 43) + (14 + 1) + (14 + 18)
+    static func inspectorHeight(kind: TrackKind?) -> CGFloat {
+        // Typed one step at a time: a single literal sum took the type checker too long.
+        let header: CGFloat = 36 + 41
+        let fields: CGFloat = (14 + 43) + (14 + 43)
+        let flags: CGFloat = (14 + 1) + (14 + 18)
+        let common = header + fields + flags
+        let sync: CGFloat = 14 + 94
+        let forced: CGFloat = 14 + 18
         switch kind {
-        case "audio": return common + (14 + 94)
-        case "subtitles": return common + (14 + 94) + (14 + 18)
+        case .audio: return common + sync
+        case .subtitles: return common + sync + forced
         default: return common
         }
     }

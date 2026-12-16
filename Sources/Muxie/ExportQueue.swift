@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Yunyi Tang. See LICENSE.
 
 import Foundation
-import SwiftUI
 
 enum QueueJobState: Equatable, Codable {
     case queued
@@ -80,32 +79,32 @@ struct QueueJob: Identifiable, Equatable, Sendable, Codable {
 
     var statusTitle: String {
         switch state {
-        case .queued: return interruptedNote == nil ? "Queued" : "Queued (interrupted)"
-        case .running: return "Running"
-        case .paused: return "Paused"
-        case .done: return "Done"
-        case .failed: return "Failed"
-        case .cancelled: return "Cancelled"
+        case .queued: return L10n.string(interruptedNote == nil ? "Queued" : "Queued (interrupted)")
+        case .running: return L10n.string("Running")
+        case .paused: return L10n.string("Paused")
+        case .done: return L10n.string("Done")
+        case .failed: return L10n.string("Failed")
+        case .cancelled: return L10n.string("Cancelled")
         }
     }
 
     var statusSubtitle: String {
-        var parts = [mode.label, phaseLabel]
+        var parts = [mode.displayLabel, phaseLabel]
         if let encoder {
             parts.append(encoder.technology)
             if let summary = quality?.summary(encoder: encoder) { parts.append(summary) }
         }
         if let progressFPS { parts.append(String(format: "%.0f fps", progressFPS)) }
-        if let progressETA, progressETA > 0 { parts.append("ETA \(Self.formatETA(progressETA))") }
+        if let progressETA, progressETA > 0 { parts.append(L10n.format("ETA %@", Self.formatETA(progressETA))) }
         return parts.joined(separator: " · ")
     }
 
     private var phaseLabel: String {
         switch progressPhase {
-        case .prepare: return "Preparing"
-        case .encode: return "Encoding"
-        case .finalize: return "Finalizing"
-        case .mux: return "Muxing"
+        case .prepare: return L10n.string("Preparing")
+        case .encode: return L10n.string("Encoding")
+        case .finalize: return L10n.string("Finalizing")
+        case .mux: return L10n.string("Muxing")
         case .none: return statusTitle
         }
     }
@@ -120,8 +119,19 @@ struct QueueJob: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
-enum ExportMode: String, CaseIterable, Identifiable, Codable {
-    case mux, compress
+/// Mux writes MKV with mkvmerge; MP4 copies the same streams into an MP4 without re-encoding (mkvmerge, then FFmpeg);
+/// Compress re-encodes the video to H.265 into an MP4 (HandBrake).
+enum ExportMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case mux, mp4, compress
     var id: String { rawValue }
-    var label: String { self == .mux ? "Mux" : "Compress" }
+    /// English name (stable, used in tests); `displayLabel` is the translated one.
+    var label: String {
+        switch self {
+        case .mux: return "Mux"
+        case .mp4: return "MP4"
+        case .compress: return "Compress"
+        }
+    }
+    var displayLabel: String { L10n.string(label) }
+    var fileExtension: String { self == .mux ? "mkv" : "mp4" }
 }

@@ -5,40 +5,48 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-@MainActor final class AppModel: ObservableObject {
-    @Published var sources: [MediaSource] = []
-    @Published var tracks: [MediaTrack] = []
-    @Published var selected: UUID?
-    @Published var importing = false
-    @Published var progress: Double = 0
-    @Published var completed: URL?
-    @Published var warning: String?
-    @Published var error: String?
-    @Published var showError = false
-    @Published var showAbout = false
-    @Published var showQueue = false
-    @Published var filter = "All"
-    @Published var trackPage = 0
-    @Published var workspaceScreenHeight: CGFloat = 900
-    @Published var exportMode: ExportMode = .mux
-    @Published var compressEligible = true
-    @Published var queueJobs: [QueueJob] = []
-    @Published var queueResumePending = false
-    @Published var compressQuality = CompressQuality()
-    var job: RunningJob?
-    var persistQueueTask: Task<Void, Never>?
-    var sessionNotifications = Set<UUID>()
-    var isoMounts: [UUID: BluRayMount] = [:]
+/// The open project (sources and tracks) and the export queue. Observable: a view redraws only when a property it read
+/// changes, so queue progress updates no longer re-evaluate every view that uses the model.
+@Observable @MainActor final class AppModel {
+    var sources: [MediaSource] = []
+    var tracks: [MediaTrack] = []
+    var selected: UUID?
+    var importing = false
+    var progress: Double = 0
+    var completed: URL?
+    var warning: String?
+    var error: String?
+    var showError = false
+    var showAbout = false
+    var showQueue = false
+    var filter: TrackFilter = .all
+    var trackPage = 0
+    var workspaceScreenHeight: CGFloat = 900
+    var exportMode: ExportMode = .mux
+    var compressEligible = true
+    var queueJobs: [QueueJob] = []
+    var queueResumePending = false
+    var compressQuality = CompressQuality()
+    @ObservationIgnored var job: RunningJob?
+    @ObservationIgnored var persistQueueTask: Task<Void, Never>?
+    @ObservationIgnored var sessionNotifications = Set<UUID>()
+    @ObservationIgnored var isoMounts: [UUID: BluRayMount] = [:]
     /// Per queue job (a paused job keeps its disc mounted while another job runs), then per source.
-    var queueISOMounts: [UUID: [UUID: BluRayMount]] = [:]
-    var queueRunning: [UUID: RunningJob] = [:]
-    var activeQueueTasks = 0
+    @ObservationIgnored var queueISOMounts: [UUID: [UUID: BluRayMount]] = [:]
+    @ObservationIgnored var queueRunning: [UUID: RunningJob] = [:]
+    @ObservationIgnored var activeQueueTasks = 0
     /// Set when the user pauses: the queue waits for Resume or Run Now instead of starting the next job.
-    var queueHoldFlag = false
-    var queueSleeping = false
+    @ObservationIgnored var queueHoldFlag = false
+    @ObservationIgnored var queueSleeping = false
+    /// The first checked video track: it decides which export modes are offered.
+    var checkedVideo: MediaTrack? { tracks.first { $0.kind == .video && $0.enabled } }
     /// Compress profile of the checked video, for showing the default quality values.
-    var compressProfile: CompressProfile {
-        CompressProfile(height: tracks.first(where: { $0.kind == "video" && $0.enabled })?.pixelHeight ?? 1080)
+    var compressProfile: CompressProfile { CompressProfile(height: checkedVideo?.pixelHeight ?? 1080) }
+    /// MP4 copies the video as it is, so it needs a codec MP4 carries (H.264, HEVC or AV1).
+    var mp4Eligible: Bool { checkedVideo.map { MP4Remux.videoSupported(codec: $0.codec) } ?? true }
+    /// Modes shown in the switch above the Export button.
+    var availableModes: [ExportMode] {
+        [.mux] + (mp4Eligible ? [.mp4] : []) + (compressEligible ? [.compress] : [])
     }
     var active: MediaTrack? { tracks.first { $0.id == selected } }
     var enabled: [MediaTrack] { tracks.filter(\.enabled) }
@@ -48,12 +56,15 @@ import UniformTypeIdentifiers
     var runningQueueJob: QueueJob? { queueJobs.first { $0.isRunning } }
     var queueActivityActive: Bool { runningQueueJob != nil }
     var canExport: Bool {
-        guard !importing, Engine.executable != nil, enabled.contains(where: { $0.kind == "video" }) else { return false }
-        if exportMode == .compress { return compressEligible && Engine.handbrakeExecutable != nil }
-        return true
+        guard !importing, Engine.executable != nil, checkedVideo != nil else { return false }
+        switch exportMode {
+        case .mux: return true
+        case .mp4: return mp4Eligible && Engine.ffmpegExecutable != nil
+        case .compress: return compressEligible && Engine.handbrakeExecutable != nil
+        }
     }
     var totalBytes: Int64 { sources.reduce(0) { $0 + $1.byteSize } }
-    var filtered: [MediaTrack] { tracks.filter { filter == "All" || $0.filterName == filter } }
+    var filtered: [MediaTrack] { tracks.filter(filter.includes) }
     var tracksPerPage: Int {
         let capacity = WorkspaceLayout.pageCapacity(screenHeight: workspaceScreenHeight)
         return tracks.count > capacity ? WorkspaceLayout.pageCapacity(screenHeight: workspaceScreenHeight, pagination: true) : capacity
@@ -75,15 +86,15 @@ import UniformTypeIdentifiers
     func openFiles(additional: Bool = false) {
         guard !importing else { return }
         let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = additional
-        panel.title = additional ? "Add Tracks" : "Open Video"
-        panel.prompt = additional ? "Add" : "Open"
+        panel.title = L10n.string(additional ? "Add Tracks" : "Open Video")
+        panel.prompt = L10n.string(additional ? "Add" : "Open")
         if let source = sources.first { panel.directoryURL = source.displayURL.deletingLastPathComponent() }
         panel.allowedContentTypes = (["iso"] + ["mkv", "mp4", "m4v", "mov", "avi", "webm", "mka", "mks", "srt", "ass", "ssa", "vtt", "sup", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "wav", "ogg", "opus"]).compactMap { UTType(filenameExtension: $0) }
         panel.begin { [weak self] result in if result == .OK { Task { @MainActor in await self?.importFiles(panel.urls) } } }
     }
     func importFiles(_ urls: [URL]) async {
         guard !importing, !urls.isEmpty else { return }
-        guard let engine = Engine.executable else { fail("The bundled mkvmerge is missing. Reinstall Muxie."); return }
+        guard let engine = Engine.executable else { fail(L10n.string("The bundled mkvmerge is missing. Reinstall Muxie.")); return }
         importing = true; completed = nil; warning = nil
         var failures: [String] = []
         for url in urls {
@@ -92,10 +103,10 @@ import UniformTypeIdentifiers
             if sources.contains(where: { $0.displayURL.standardizedFileURL.resolvingSymlinksInPath() == canonical }) { continue }
             if url.pathExtension.lowercased() == "iso" {
                 if !isoMounts.isEmpty || sources.contains(where: { $0.originURL != nil }) {
-                    failures.append("Only one disc image can be open at a time.")
+                    failures.append(L10n.string("Only one disc image can be open at a time."))
                     continue
                 }
-                if !sources.isEmpty { failures.append("Open the disc image before adding other files."); continue }
+                if !sources.isEmpty { failures.append(L10n.string("Open the disc image before adding other files.")); continue }
             }
             var openedMount: BluRayMount?
             do {
@@ -115,33 +126,29 @@ import UniformTypeIdentifiers
                     originURL = nil
                     sourceBytes = Int64((try? importURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
                 }
-                let (probe, fileDVProfile, subtitleCharset) = try await Task.detached(priority: .userInitiated) { () throws -> (Probe, Int?, String?) in
+                // Everything that reads the file runs off the main thread: the probe, the Dolby Vision record,
+                // an MP4's hvcC box and the subtitle character set.
+                let (probe, fileDVProfile, mp4HEVC, subtitleCharset) = try await Task.detached(priority: .userInitiated) { () throws -> (Probe, Int?, String?, String?) in
                     let probe = try Engine.identify(importURL, engine: engine)
                     let container = (probe.container.type ?? "").lowercased()
-                    let hasHEVC = probe.tracks.contains { $0.type == "video" && ($0.codec.uppercased().contains("HEVC") || $0.codec.uppercased().contains("H.265")) }
-                    let readable = container.contains("matroska") || container.contains("mp4") || container.contains("quicktime")
-                    return (probe, hasHEVC && readable ? VideoHDR.dolbyVisionProfile(fileURL: importURL) : nil, SubtitleCharset.detect(fileURL: importURL))
+                    let hasHEVC = probe.tracks.contains { $0.kind == .video && CodecName.isHEVC($0.codec) }
+                    let isMP4 = container.contains("mp4") || container.contains("quicktime")
+                    let readable = container.contains("matroska") || isMP4
+                    let dvProfile = hasHEVC && readable ? VideoHDR.dolbyVisionProfile(fileURL: importURL) : nil
+                    let hvcC = hasHEVC && isMP4 ? Engine.mp4HEVCConfigurationHex(fileURL: importURL) : nil
+                    return (probe, dvProfile, hvcC, SubtitleCharset.detect(fileURL: importURL))
                 }.value
-                let supported = probe.tracks.filter { ["video", "audio", "subtitles"].contains($0.type) }
-                guard !supported.isEmpty else { throw MuxError.message("\(url.lastPathComponent) contains no supported tracks.") }
+                let supported = probe.tracks.filter { $0.kind != nil }
+                guard !supported.isEmpty else { throw MuxError.message(L10n.format("%@ contains no supported tracks.", url.lastPathComponent)) }
                 let isPrimary = sources.isEmpty
-                if isPrimary && !supported.contains(where: { $0.type == "video" }) { throw MuxError.message("Open a video before adding audio or subtitles.") }
+                if isPrimary && !supported.contains(where: { $0.kind == .video }) { throw MuxError.message(L10n.string("Open a video before adding audio or subtitles.")) }
                 let sourceID = UUID()
                 let dvdPlan = openedMount?.dvd
-                sources.append(MediaSource(id: sourceID, url: importURL, originURL: originURL, container: dvdPlan != nil ? "DVD-Video" : (probe.container.type ?? importURL.pathExtension.uppercased()), byteSize: sourceBytes, appendedParts: appendedParts, dvd: dvdPlan))
+                let container = dvdPlan != nil ? "DVD-Video" : (probe.container.type ?? importURL.pathExtension.uppercased())
+                sources.append(MediaSource(id: sourceID, url: importURL, originURL: originURL, container: container, byteSize: sourceBytes, appendedParts: appendedParts, dvd: dvdPlan))
                 if let m = openedMount { isoMounts[sourceID] = m; openedMount = nil }
-                var added: [MediaTrack] = []
-                for t in supported {
-                    let detail: String
-                    if let dimensions = t.properties.pixel_dimensions { detail = dimensions.replacingOccurrences(of: "x", with: " × ") }
-                    else if let channels = t.properties.audio_channels { detail = "\(channels) ch" }
-                    else { detail = "" }
-                    let pixelHeight = t.properties.pixel_dimensions.flatMap { Int($0.split(separator: "x").last ?? "") }
-                    let isHEVC = t.codec.uppercased().contains("HEVC") || t.codec.uppercased().contains("H.265")
-                    let codecPrivate = t.properties.codec_private_data ?? (t.type == "video" && isHEVC ? Engine.mp4HEVCConfigurationHex(fileURL: importURL) : nil)
-                    let dvProfile = t.type == "video" ? (fileDVProfile ?? VideoHDR.dolbyVisionProfile(codecPrivateHex: t.properties.codec_private_data)) : nil
-                    let hdr = t.type == "video" ? (dvProfile != nil ? .dolbyVision : VideoHDR.badge(transfer: t.properties.color_transfer_characteristics, codecPrivateHex: t.properties.codec_private_data)) : nil
-                    added.append(MediaTrack(sourceID: sourceID, trackID: t.id, kind: t.type, codec: t.codec, name: t.properties.track_name ?? "", language: t.properties.language_ietf ?? t.properties.language ?? "und", isDefault: isPrimary ? (t.properties.default_track ?? false) : false, isForced: t.properties.forced_track ?? false, enabled: false, detail: detail, audioChannels: t.type == "audio" ? t.properties.audio_channels : nil, isAAC: t.type == "audio" ? t.codec.uppercased().contains("AAC") : nil, pixelHeight: pixelHeight, codecPrivateHex: t.type == "video" ? codecPrivate : nil, colorTransfer: t.type == "video" ? t.properties.color_transfer_characteristics : nil, hdrBadge: hdr, dolbyVisionProfile: dvProfile, subtitleCharset: t.type == "subtitles" ? subtitleCharset : nil))
+                var added = supported.compactMap { t in
+                    t.kind.map { MediaTrack(probed: t, kind: $0, sourceID: sourceID, isPrimary: isPrimary, fileDVProfile: fileDVProfile, mp4HEVCConfiguration: { mp4HEVC }, subtitleCharset: subtitleCharset) }
                 }
                 if let dvdPlan { added = Self.dvdTracks(added, plan: dvdPlan, probe: probe, sourceID: sourceID) }
                 if isPrimary { TrackAutoSelect.apply(&added) }
@@ -160,33 +167,34 @@ import UniformTypeIdentifiers
     /// which mkvmerge cannot read from a VOB and Muxie extracts itself at export.
     static func dvdTracks(_ probed: [MediaTrack], plan: DVDTitlePlan, probe: Probe, sourceID: UUID) -> [MediaTrack] {
         var tracks = probed
-        for index in tracks.indices where tracks[index].kind == "audio" {
+        for index in tracks.indices where tracks[index].kind == .audio {
             guard let raw = probe.tracks.first(where: { $0.id == tracks[index].trackID }),
                   let stream = plan.audio.first(where: { $0.streamID == raw.properties.stream_id && ($0.subStreamID == nil || $0.subStreamID == raw.properties.sub_stream_id) }) else { continue }
             if !stream.language.isEmpty { tracks[index].language = stream.language }
             if tracks[index].name.isEmpty { tracks[index].name = stream.name }
         }
         for stream in plan.subtitles {
-            tracks.append(MediaTrack(sourceID: sourceID, trackID: DVDTitlePlan.subtitleTrackID(subStreamID: stream.subStreamID), kind: "subtitles", codec: "VobSub", name: stream.name, language: stream.language.isEmpty ? "und" : stream.language, isDefault: false, isForced: stream.forced, enabled: false, detail: "DVD"))
+            tracks.append(MediaTrack(sourceID: sourceID, trackID: DVDTitlePlan.subtitleTrackID(subStreamID: stream.subStreamID), kind: .subtitles, codec: "VobSub", name: stream.name, language: stream.language.isEmpty ? "und" : stream.language, isDefault: false, isForced: stream.forced, enabled: false, detail: "DVD"))
         }
         return tracks
     }
+    /// Compress is hidden when the video is already HEVC 10-bit at 1080p or below; MP4 when its codec cannot go into MP4.
+    /// A mode that is no longer offered falls back to Mux.
     func refreshCompressEligibility() {
-        guard enabled.contains(where: { $0.kind == "video" }), let video = tracks.first(where: { $0.kind == "video" && $0.enabled }) else {
+        if let video = checkedVideo {
+            let already = CodecName.isHEVC(video.codec)
+                && Engine.hevcBitDepth(fromCodecPrivate: video.codecPrivateHex) == 10
+                && (video.pixelHeight ?? 9999) <= 1080
+            compressEligible = !already
+        } else {
             compressEligible = true
-            return
         }
-        let codec = video.codec.uppercased()
-        let already = (codec.contains("HEVC") || codec.contains("H.265"))
-            && Engine.hevcBitDepth(fromCodecPrivate: video.codecPrivateHex) == 10
-            && (video.pixelHeight ?? 9999) <= 1080
-        compressEligible = !already
-        if !compressEligible && exportMode == .compress { exportMode = .mux }
+        if !availableModes.contains(exportMode) { exportMode = .mux }
     }
     func hdrCompressWarning() -> String? {
         guard exportMode == .compress else { return nil }
-        let badges = tracks.filter { $0.enabled && $0.kind == "video" }.compactMap(\.hdrBadge)
-        let profiles = tracks.filter { $0.enabled && $0.kind == "video" }.compactMap { $0.dolbyVisionProfile ?? VideoHDR.dolbyVisionProfile(codecPrivateHex: $0.codecPrivateHex) }
+        let badges = tracks.filter { $0.enabled && $0.kind == .video }.compactMap(\.hdrBadge)
+        let profiles = tracks.filter { $0.enabled && $0.kind == .video }.compactMap { $0.dolbyVisionProfile ?? VideoHDR.dolbyVisionProfile(codecPrivateHex: $0.codecPrivateHex) }
         return VideoHDR.compressExportWarning(badges: badges, encoder: CompressEncoder.current, dolbyVisionProfiles: profiles)
     }
     func binding(_ id: UUID, _ keyPath: WritableKeyPath<MediaTrack, String>) -> Binding<String> {
@@ -239,7 +247,7 @@ import UniformTypeIdentifiers
     func reset() {
         guard !importing else { return }
         detachAllISO()
-        sources = []; tracks = []; selected = nil; completed = nil; warning = nil; filter = "All"; trackPage = 0
+        sources = []; tracks = []; selected = nil; completed = nil; warning = nil; filter = .all; trackPage = 0
         exportMode = .mux; compressEligible = true; compressQuality = CompressQuality()
     }
     func prepareForQuit() {
@@ -252,26 +260,25 @@ import UniformTypeIdentifiers
         guard canExport, let source = sources.first else { return }
         if let hdrWarning = hdrCompressWarning() {
             let alert = NSAlert()
-            alert.messageText = "HDR and Dolby Vision"
+            alert.messageText = L10n.string("HDR and Dolby Vision")
             alert.informativeText = hdrWarning
-            alert.addButton(withTitle: "Continue")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: L10n.string("Continue"))
+            alert.addButton(withTitle: L10n.string("Cancel"))
             if alert.runModal() != .alertFirstButtonReturn { return }
         }
         ExportNotifications.requestAuthorizationIfNeeded()
-        // Mux writes MKV (mkvmerge); Compress writes MP4 (HandBrake), which Apple devices and browsers play natively.
-        let fileExtension = exportMode == .compress ? "mp4" : "mkv"
-        let panel = NSSavePanel(); panel.title = exportMode == .compress ? "Export MP4" : "Export MKV"; panel.prompt = "Export"; panel.canCreateDirectories = true
+        // Mux writes MKV (mkvmerge); MP4 and Compress write MP4, which Apple devices and browsers play natively.
+        let fileExtension = exportMode.fileExtension
+        let panel = NSSavePanel(); panel.title = L10n.string(fileExtension == "mp4" ? "Export MP4" : "Export MKV"); panel.prompt = L10n.string("Export"); panel.canCreateDirectories = true
         panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
         let baseName = source.displayURL.deletingPathExtension().lastPathComponent
+        let sameExtension = source.displayURL.pathExtension.lowercased() == fileExtension
         if let scene = sceneName(from: baseName) {
             panel.nameFieldStringValue = scene
         } else if exportMode == .compress {
             panel.nameFieldStringValue = baseName + "-compressed.mp4"
-        } else if source.displayURL.pathExtension.lowercased() == "mkv" {
-            panel.nameFieldStringValue = baseName + "-muxie.mkv"
         } else {
-            panel.nameFieldStringValue = baseName + ".mkv"
+            panel.nameFieldStringValue = baseName + (sameExtension ? "-muxie." : ".") + fileExtension
         }
         panel.directoryURL = source.displayURL.deletingLastPathComponent()
         panel.begin { [weak self] result in
@@ -279,44 +286,26 @@ import UniformTypeIdentifiers
             Task { @MainActor in self?.enqueueExport(to: url) }
         }
     }
-    /// Direct export for integration tests (bypasses the queue UI).
+    /// Exports now through the export queue and waits for the result, keeping the project open (the window's Export
+    /// queues the job and starts a new project instead). Integration tests use this, so they run the real queue path.
     func export(to output: URL) async {
-        guard canExport || (!sources.isEmpty && Engine.executable != nil), let engine = Engine.executable else { return }
+        guard canExport || (!sources.isEmpty && Engine.executable != nil) else { return }
         progress = 0; completed = nil; warning = nil
-        IdleSleepActivity.begin()
-        do { try await ensureISOMounted() } catch {
-            IdleSleepActivity.end()
-            fail(error.localizedDescription)
-            return
+        guard let id = addQueueJob(to: output) else { return }
+        await waitForQueueJob(id)
+        // Like the window, leave no disc image mounted after an export (the queue mounted its own copy).
+        detachAllISO()
+        guard let index = queueJobs.firstIndex(where: { $0.id == id }) else { return }
+        let finished = queueJobs.remove(at: index)
+        switch finished.state {
+        case .done: progress = 1; completed = output; warning = finished.warning
+        case .failed(let text): progress = 0; fail(text)
+        default: progress = 0
         }
-        let plan = ExportPlan(sources: sources, tracks: tracks); let running = RunningJob(); job = running
-        ExportActivity.shared.active = true; ExportActivity.shared.cancel = { running.cancel() }
-        defer {
-            detachAllISO()
-            IdleSleepActivity.end()
-            ExportActivity.shared.active = false; ExportActivity.shared.cancel = nil
-        }
-        do {
-            let mode = exportMode
-            let handbrake = Engine.handbrakeExecutable
-            let encoder = CompressEncoder.current
-            let quality = compressQuality
-            let warnings = try await Task.detached(priority: .userInitiated) { [weak self] in
-                if mode == .compress, let handbrake {
-                    return try Engine.exportCompressed(plan: plan, output: output, mkvmerge: engine, handbrake: handbrake, job: running, encoder: encoder, quality: quality) { [weak self] update in
-                        Task { @MainActor in self?.progress = update.value }
-                    }
-                }
-                return try Engine.export(plan: plan, output: output, engine: engine, job: running) { [weak self] update in
-                    Task { @MainActor in self?.progress = update.value }
-                }
-            }.value
-            progress = 1; completed = output; warning = warnings
-        } catch is CancellationError { progress = 0 }
-        catch { fail(error.localizedDescription) }
-        job = nil
+        schedulePersistedSave()
     }
     func reveal() { if let url = completed { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
 }
 
+/// Whether exports are running, for the quit confirmation (read from the app delegate, outside SwiftUI).
 final class ExportActivity { static let shared = ExportActivity(); var active = false; var terminating = false; var cancel: (() -> Void)? }

@@ -38,7 +38,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let model = AppModel()
         await model.importFiles([video])
         try check(model.sources.count == 1 && model.tracks.count == 2, "MP4 import & video/audio identification")
-        try check(model.enabled.map(\.kind) == ["video", "audio"] && model.selected == nil && model.canExport, "Opened video auto-checks its video and best audio with no focused row")
+        try check(model.enabled.map(\.kind.rawValue) == ["video", "audio"] && model.selected == nil && model.canExport, "Opened video auto-checks its video and best audio with no focused row")
         try check(model.tracks.map { model.displayName(for: $0) } == ["Video", "Audio"] && model.tracks.allSatisfy { $0.name.isEmpty }, "Unnamed tracks use generic labels without writing metadata")
         for track in model.tracks { model.boolBinding(track.id, \.enabled).wrappedValue = true }
         let sizing = AppModel(); sizing.sources = model.sources; sizing.workspaceScreenHeight = 800
@@ -62,23 +62,23 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(model.sources.count == 4 && model.tracks.count == 5, "Add separate audio & SRT subtitles")
         let additionalIDs = Set(model.sources.dropFirst().map(\.id))
         try check(model.tracks.filter { additionalIDs.contains($0.sourceID) }.allSatisfy { !$0.enabled } && model.selected == nil, "Added audio and subtitle tracks also remain unchecked and unfocused")
-        try check(model.tracks.filter { $0.kind == "audio" }.map { model.displayName(for: $0) } == ["Audio 1", "Audio 2"], "Audio numbering is per type, not container track ID")
+        try check(model.tracks.filter { $0.kind == .audio }.map { model.displayName(for: $0) } == ["Audio 1", "Audio 2"], "Audio numbering is per type, not container track ID")
         for track in model.tracks { model.boolBinding(track.id, \.enabled).wrappedValue = true }
-        model.filter = "Audio"
-        let audioFiltered = model.filtered.count == 2 && model.filtered.allSatisfy { $0.kind == "audio" }
-        model.filter = "Subtitles"
-        try check(audioFiltered && model.filtered.count == 2 && model.filtered.allSatisfy { $0.kind == "subtitles" }, "English audio and subtitle filters")
-        model.filter = "All"
+        model.filter = .audio
+        let audioFiltered = model.filtered.count == 2 && model.filtered.allSatisfy { $0.kind == .audio }
+        model.filter = .subtitles
+        try check(audioFiltered && model.filtered.count == 2 && model.filtered.allSatisfy { $0.kind == .subtitles }, "English audio and subtitle filters")
+        model.filter = .all
         for track in model.tracks {
-            if track.kind == "audio" { model.binding(track.id, \.name).wrappedValue = track.sourceID == model.sources[0].id ? "English · Original" : "国语 ‘配音’ & Stereo"; model.binding(track.id, \.language).wrappedValue = track.sourceID == model.sources[0].id ? "en" : "zh" }
-            if track.kind == "subtitles" { model.binding(track.id, \.name).wrappedValue = track.sourceID == model.sources[2].id ? "简体中文 / SRT" : "English"; model.binding(track.id, \.language).wrappedValue = track.sourceID == model.sources[2].id ? "zh-Hans" : "en" }
+            if track.kind == .audio { model.binding(track.id, \.name).wrappedValue = track.sourceID == model.sources[0].id ? "English · Original" : "国语 ‘配音’ & Stereo"; model.binding(track.id, \.language).wrappedValue = track.sourceID == model.sources[0].id ? "en" : "zh" }
+            if track.kind == .subtitles { model.binding(track.id, \.name).wrappedValue = track.sourceID == model.sources[2].id ? "简体中文 / SRT" : "English"; model.binding(track.id, \.language).wrappedValue = track.sourceID == model.sources[2].id ? "zh-Hans" : "en" }
         }
         let chinese = model.tracks.first { $0.sourceID == model.sources[2].id }!
         model.boolBinding(chinese.id, \.isDefault).wrappedValue = true
         let merged = run.appendingPathComponent("多音轨 & 中文字幕.mkv")
         await model.export(to: merged)
         let probe = try Engine.identify(merged, engine: engine)
-        try check(probe.tracks.count == 5 && probe.tracks.filter { $0.type == "audio" }.count == 2 && probe.tracks.filter { $0.type == "subtitles" }.count == 2, "Mux two selectable audio tracks & two subtitles")
+        try check(probe.tracks.count == 5 && probe.tracks.filter { $0.kind == .audio }.count == 2 && probe.tracks.filter { $0.kind == .subtitles }.count == 2, "Mux two selectable audio tracks & two subtitles")
         try check(probe.tracks[2].properties.track_name == "国语 ‘配音’ & Stereo" && probe.tracks[3].properties.track_name == "简体中文 / SRT" && probe.tracks[3].properties.language_ietf == "zh-Hans" && probe.tracks[3].properties.default_track == true, "Unicode names, language & default flag persisted")
         let englishSub = model.tracks.last!
         model.intBinding(englishSub.id, \.delayMs).wrappedValue = 750
@@ -86,14 +86,14 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         await model.export(to: delayed)
         let delayedPlan = ExportPlan(sources: model.sources, tracks: model.tracks.filter(\.enabled))
         try check(delayedPlan.arguments(output: delayed).contains("--sync") && delayedPlan.arguments(output: delayed).contains { $0.hasSuffix(":750") }, "Subtitle delay passes mkvmerge --sync")
-        let originalAudio = model.tracks.first { $0.kind == "audio" }!
+        let originalAudio = model.tracks.first { $0.kind == .audio }!
         model.boolBinding(originalAudio.id, \.enabled).wrappedValue = false
         let english = model.tracks.last!
         model.boolBinding(english.id, \.enabled).wrappedValue = false
         let reduced = run.appendingPathComponent("移除音轨和字幕.mkv")
         await model.export(to: reduced)
         let reducedProbe = try Engine.identify(reduced, engine: engine)
-        try check(reducedProbe.tracks.count == 3 && reducedProbe.tracks.filter { $0.type == "audio" }.count == 1 && reducedProbe.tracks.filter { $0.type == "subtitles" }.count == 1, "Exclude unwanted audio & subtitle tracks")
+        try check(reducedProbe.tracks.count == 3 && reducedProbe.tracks.filter { $0.kind == .audio }.count == 1 && reducedProbe.tracks.filter { $0.kind == .subtitles }.count == 1, "Exclude unwanted audio & subtitle tracks")
         let before = try Data(contentsOf: reduced)
         await model.export(to: reduced)
         try check(model.showError && (try? Data(contentsOf: reduced)) == before, "Existing output is never overwritten")
@@ -104,9 +104,9 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         do { _ = try Engine.export(plan: ExportPlan(sources: model.sources, tracks: model.tracks), output: cancelledURL, engine: engine, job: cancelled, progress: { _ in }); throw MuxError.message("Cancellation ignored") } catch is CancellationError { }
         try check(!fm.fileExists(atPath: cancelledURL.path) && !(try fm.contentsOfDirectory(atPath: run.path)).contains(where: { $0.contains("partial") }), "Cancellation removes partial output")
         let secondary = AppModel(); await secondary.importFiles([merged]);
-        let sourceTracks = secondary.tracks.filter { $0.kind != "video" }
+        let sourceTracks = secondary.tracks.filter { $0.kind != .video }
         for track in sourceTracks { secondary.boolBinding(track.id, \.enabled).wrappedValue = false }
-        for track in secondary.tracks where track.kind == "video" { secondary.boolBinding(track.id, \.enabled).wrappedValue = true }
+        for track in secondary.tracks where track.kind == .video { secondary.boolBinding(track.id, \.enabled).wrappedValue = true }
         let silent = run.appendingPathComponent("仅视频.mkv"); await secondary.export(to: silent)
         let silentProbe = try Engine.identify(silent, engine: engine)
         try check(silentProbe.tracks.count == 1 && silentProbe.tracks[0].type == "video", "Remove all audio/subtitles from existing MKV")
@@ -118,7 +118,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
             throw MuxError.message("Active cancellation ignored")
         } catch is CancellationError { }
         try check(witness.value && !fm.fileExists(atPath: activeCancelURL.path), "GUI percent progress parsed & active cancellation honoured")
-        let noVideo = model.tracks.filter { $0.kind == "video" }
+        let noVideo = model.tracks.filter { $0.kind == .video }
         for track in noVideo { model.boolBinding(track.id, \.enabled).wrappedValue = false }
         try check(!model.canExport, "Export disabled when all video tracks excluded")
         try check((try Data(contentsOf: video)) == original, "Input bytes unchanged after all tests")
@@ -133,12 +133,12 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         if !fm.fileExists(atPath: compressedURL.path) { throw MuxError.message("Compress failed: " + (compressModel.error ?? "no error reported")) }
         try check(fm.fileExists(atPath: compressedURL.path), "Compress produces an output file")
         let compressedProbe = try Engine.identify(compressedURL, engine: engine)
-        let cv = compressedProbe.tracks.first { $0.type == "video" }!
+        let cv = compressedProbe.tracks.first { $0.kind == .video }!
         try check((cv.codec.uppercased().contains("HEVC") || cv.codec.uppercased().contains("H.265")) && (cv.properties.pixel_dimensions.flatMap { Int($0.split(separator: "x").last ?? "") } ?? 9999) <= 1080, "Compress: HEVC output within 1080p")
         try check(Engine.hevcBitDepth(fromCodecPrivate: cv.properties.codec_private_data ?? Engine.mp4HEVCConfigurationHex(fileURL: compressedURL)) == 10, "Compress: HEVC 10-bit output")
-        try check(compressedProbe.tracks.filter { $0.type == "audio" }.allSatisfy { $0.codec.uppercased().contains("AAC") }, "Compress: audio is AAC")
-        try check(compressedProbe.tracks.filter { $0.type == "subtitles" }.count == 1, "Compress: subtitle track kept")
-        let compressedSub = compressedProbe.tracks.first { $0.type == "subtitles" }
+        try check(compressedProbe.tracks.filter { $0.kind == .audio }.allSatisfy { $0.codec.uppercased().contains("AAC") }, "Compress: audio is AAC")
+        try check(compressedProbe.tracks.filter { $0.kind == .subtitles }.count == 1, "Compress: subtitle track kept")
+        let compressedSub = compressedProbe.tracks.first { $0.kind == .subtitles }
         try check(compressedSub?.codec == "Timed Text" && compressedProbe.container.type == "MP4/QuickTime", "Compress: MP4 output with the SRT as MP4 timed text (\(compressedSub?.codec ?? "none"))")
         let compressedBytes = Engine.fileEnds(compressedURL)
         try check(compressedBytes.range(of: Data("hvc1".utf8)) != nil && compressedBytes.range(of: Data("hev1".utf8)) == nil, "Compress: HEVC is tagged hvc1 for Apple players")
@@ -149,28 +149,28 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         // HandBrake drops generic source names such as "Stereo"; Compress passes the chosen names explicitly.
         let namedStereo = AppModel()
         await namedStereo.importFiles([fixture.appendingPathComponent("named-stereo.mkv")])
-        try check(namedStereo.tracks.first { $0.kind == "audio" }?.name == "Stereo", "Regression fixture has a named AC-3 stereo track")
+        try check(namedStereo.tracks.first { $0.kind == .audio }?.name == "Stereo", "Regression fixture has a named AC-3 stereo track")
         let namedOut = run.appendingPathComponent("named stereo compress.mp4")
         let namedWarning = try Engine.exportCompressed(plan: ExportPlan(sources: namedStereo.sources, tracks: namedStereo.tracks), output: namedOut, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob(), encoder: .software) { _ in }
-        let namedAudio = try Engine.identify(namedOut, engine: engine).tracks.filter { $0.type == "audio" }
+        let namedAudio = try Engine.identify(namedOut, engine: engine).tracks.filter { $0.kind == .audio }
         try check(namedAudio.count == 1 && namedAudio[0].codec.contains("AAC") && namedAudio[0].properties.audio_channels == 2 && namedAudio[0].properties.language == "jpn", "Compress re-encodes a named AC-3 stereo track to Japanese stereo AAC")
         try check(namedAudio[0].properties.track_name == "Stereo" && namedWarning == nil, "Compress keeps a generic audio name such as Stereo, without a warning")
 
         // The file just produced is HEVC 10-bit <= 1080p, so compressing it again must not be offered.
         let again = AppModel()
         await again.importFiles([compressedURL])
-        for track in again.tracks where track.kind == "video" { again.boolBinding(track.id, \.enabled).wrappedValue = true }
+        for track in again.tracks where track.kind == .video { again.boolBinding(track.id, \.enabled).wrappedValue = true }
         again.refreshCompressEligibility()
         try check(!again.compressEligible, "Compress is not offered for HEVC 10-bit video at or below 1080p")
         // Every audio track unchecked: a video-only compressed output is valid, not a verification failure.
         let silentCompress = AppModel()
         await silentCompress.importFiles([video])
-        for track in silentCompress.tracks { silentCompress.boolBinding(track.id, \.enabled).wrappedValue = track.kind == "video" }
+        for track in silentCompress.tracks { silentCompress.boolBinding(track.id, \.enabled).wrappedValue = track.kind == .video }
         silentCompress.exportMode = .compress
         let silentCompressURL = run.appendingPathComponent("H.265 compress no audio.mp4")
         await silentCompress.export(to: silentCompressURL)
         if !fm.fileExists(atPath: silentCompressURL.path) { throw MuxError.message("Compress without audio failed: " + (silentCompress.error ?? "no error reported")) }
-        try check(try Engine.identify(silentCompressURL, engine: engine).tracks.filter { $0.type == "audio" }.isEmpty, "Compress accepts a project with no audio tracks")
+        try check(try Engine.identify(silentCompressURL, engine: engine).tracks.filter { $0.kind == .audio }.isEmpty, "Compress accepts a project with no audio tracks")
         // Black bars stay: HandBrake's default auto-crop would turn 1920x1080 into 1920x800.
         let letterboxModel = AppModel()
         await letterboxModel.importFiles([fixture.appendingPathComponent("letterbox.mkv")])
@@ -179,13 +179,13 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let letterboxURL = run.appendingPathComponent("letterbox compress.mp4")
         await letterboxModel.export(to: letterboxURL)
         if !fm.fileExists(atPath: letterboxURL.path) { throw MuxError.message("Letterbox compress failed: " + (letterboxModel.error ?? "no error reported")) }
-        let letterboxDims = try Engine.identify(letterboxURL, engine: engine).tracks.first { $0.type == "video" }?.properties.pixel_dimensions
+        let letterboxDims = try Engine.identify(letterboxURL, engine: engine).tracks.first { $0.kind == .video }?.properties.pixel_dimensions
         try check(letterboxDims == "1920x1080", "Compress keeps black bars (no auto-crop), got \(letterboxDims ?? "nil")")
         // 4K HDR10 stays 4K HDR10: BT.2020 primaries, PQ transfer, MaxCLL.
         let hdrModel = AppModel()
         await hdrModel.importFiles([fixture.appendingPathComponent("hdr10-4k.mkv")])
         for track in hdrModel.tracks { hdrModel.boolBinding(track.id, \.enabled).wrappedValue = true }
-        try check(hdrModel.tracks.first(where: { $0.kind == "video" })?.hdrBadge == .hdr10, "HDR10 badge on import")
+        try check(hdrModel.tracks.first(where: { $0.kind == .video })?.hdrBadge == .hdr10, "HDR10 badge on import")
         let dvP8 = "0000000000" + "64766343" + "010011" + "00"
         let dvP5 = "64767643" + "0100" + "0a" + "00"
         try check(VideoHDR.badge(transfer: nil, codecPrivateHex: dvP8) == .dolbyVision, "DV badge from dvcC")
@@ -206,7 +206,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let hdrURL = run.appendingPathComponent("hdr compress.mp4")
         await hdrModel.export(to: hdrURL)
         if !fm.fileExists(atPath: hdrURL.path) { throw MuxError.message("HDR compress failed: " + (hdrModel.error ?? "no error reported")) }
-        let hdrProps = try Engine.identify(hdrURL, engine: engine).tracks.first { $0.type == "video" }?.properties
+        let hdrProps = try Engine.identify(hdrURL, engine: engine).tracks.first { $0.kind == .video }?.properties
         try check(hdrProps?.pixel_dimensions == "3840x2160" && hdrProps?.color_primaries == 9 && hdrProps?.color_transfer_characteristics == 16 && (hdrProps?.max_content_light ?? Engine.mp4ContentLightLevel(fileURL: hdrURL)?.maxCLL) == 1000 && Engine.mp4HasHDRMastering(fileURL: hdrURL), "Compress keeps 4K HDR10 (BT.2020, PQ, mastering display, MaxCLL)")
         let compressCancelURL = run.appendingPathComponent("compress-cancelled.mp4")
         let compressJob = RunningJob()
@@ -217,7 +217,37 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         } catch is CancellationError { }
         try check(compressWitness.value && !fm.fileExists(atPath: compressCancelURL.path), "Compress cancellation removes partial output")
         try check(CompressProfile(height: 1080).quality == 65 && CompressProfile(height: 2160).quality == 60 && CompressProfile(height: 2160).maxWidth == 3840, "Compress profile table")
-        try check(ExportMode.mux.label == "Mux" && ExportMode.compress.label == "Compress", "Export mode labels Mux and Compress")
+        try check(ExportMode.mux.label == "Mux" && ExportMode.mp4.label == "MP4" && ExportMode.compress.label == "Compress", "Export mode labels Mux, MP4 and Compress")
+        // Lossless MP4: the same streams in an MP4, through the queue and the bundled FFmpeg.
+        guard Engine.ffmpegExecutable != nil else { throw MuxError.message("Bundled ffmpeg missing") }
+        let mp4Model = AppModel()
+        await mp4Model.importFiles([fixture.appendingPathComponent("ac3-51.mkv"), fixture.appendingPathComponent("English.srt")])
+        for track in mp4Model.tracks { mp4Model.boolBinding(track.id, \.enabled).wrappedValue = true }
+        try check(mp4Model.availableModes == [.mux, .mp4, .compress], "MP4 is offered for an H.264 source")
+        mp4Model.exportMode = .mp4
+        try check(mp4Model.canExport, "MP4 export is available with the bundled FFmpeg")
+        let mp4URL = run.appendingPathComponent("lossless 无损.mp4")
+        await mp4Model.export(to: mp4URL)
+        if !fm.fileExists(atPath: mp4URL.path) { throw MuxError.message("MP4 export failed: " + (mp4Model.error ?? "no error reported")) }
+        let mp4Probe = try Engine.identify(mp4URL, engine: engine)
+        try check(mp4Probe.container.type == "MP4/QuickTime" && mp4Probe.tracks.compactMap(\.kind) == [.video, .audio, .subtitles], "MP4: video, audio and subtitle in an MP4")
+        try check(mp4Probe.tracks[0].codec.contains("AVC") && mp4Probe.tracks[1].codec == "AC-3" && mp4Probe.tracks[1].properties.audio_channels == 6 && mp4Probe.tracks[2].codec == "Timed Text", "MP4: H.264 and AC-3 5.1 are copied, not re-encoded; SRT becomes timed text")
+        let mp4Bytes = Engine.fileEnds(mp4URL)
+        try check((mp4Bytes.range(of: Data("moov".utf8))?.lowerBound ?? .max) < (mp4Bytes.range(of: Data("mdat".utf8))?.lowerBound ?? 0), "MP4: index first")
+        func packetsMD5(_ url: URL, _ map: String, decode: Bool = false) throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FFMPEG"] ?? "/opt/homebrew/bin/ffmpeg")
+            process.arguments = ["-nostdin", "-v", "error", "-i", url.path, "-map", map] + (decode ? [] : ["-c", "copy"]) + ["-f", "md5", "-"]
+            let pipe = Pipe(); process.standardOutput = pipe; process.standardError = FileHandle.nullDevice; process.standardInput = FileHandle.nullDevice
+            try process.run(); let data = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+            return String(decoding: data, as: UTF8.self)
+        }
+        // mkvmerge may add parameter sets to the first keyframe (as in Mux), so video is compared after decoding.
+        let ac3Source = fixture.appendingPathComponent("ac3-51.mkv")
+        try check(try packetsMD5(ac3Source, "0:a:0") == packetsMD5(mp4URL, "0:a:0") && packetsMD5(ac3Source, "0:v:0", decode: true) == packetsMD5(mp4URL, "0:v:0", decode: true), "MP4: audio packets bit-identical, every video frame identical")
+        let mpeg2Model = AppModel()
+        await mpeg2Model.importFiles([fixture.appendingPathComponent("named-stereo.mkv")])
+        try check(!mpeg2Model.mp4Eligible && !mpeg2Model.availableModes.contains(.mp4), "MP4 is not offered for MPEG-2 video")
         try check(
             CompressSettings.audioBitrateKbps(channelCount: 1) == 96
                 && CompressSettings.audioBitrateKbps(channelCount: 2) == 192
@@ -228,7 +258,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(CompressSettings.encodedChannelCount(sourceChannels: 8) == 6, "7.1 and above cap at 5.1 for AAC")
         let spaceSource = MediaSource(id: UUID(), url: video, container: "MP4", byteSize: 10_000_000)
         // The track must belong to this source and be checked; `model`'s tracks belong to another source and are unchecked here.
-        let spaceTrack = MediaTrack(sourceID: spaceSource.id, trackID: 0, kind: "video", codec: "AVC", name: "", language: "und", isDefault: false, isForced: false, enabled: true, detail: "")
+        let spaceTrack = MediaTrack(sourceID: spaceSource.id, trackID: 0, kind: .video, codec: "AVC", name: "", language: "und", isDefault: false, isForced: false, enabled: true, detail: "")
         let spacePlan = ExportPlan(sources: [spaceSource], tracks: [spaceTrack])
         try check(ExportSpace.requiredBytes(mode: .mux, plan: spacePlan) == 10_000_000, "Mux space estimate equals checked input bytes")
         try check(ExportSpace.requiredBytes(mode: .compress, plan: spacePlan) == 10_000_000 + 5_000_000 + 2_000_000, "Compress space estimate includes temp staging, remux and conservative output")
@@ -269,7 +299,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         await dualAudioModel.export(to: dualOut)
         if !fm.fileExists(atPath: dualOut.path) { throw MuxError.message("Dual-audio compress failed: " + (dualAudioModel.error ?? "no error")) }
         let dualProbe = try Engine.identify(dualOut, engine: engine)
-        let dualAudios = dualProbe.tracks.filter { $0.type == "audio" }.sorted { ($0.properties.audio_channels ?? 0) < ($1.properties.audio_channels ?? 0) }
+        let dualAudios = dualProbe.tracks.filter { $0.kind == .audio }.sorted { ($0.properties.audio_channels ?? 0) < ($1.properties.audio_channels ?? 0) }
         try check(dualAudios.count == 2 && dualAudios[0].properties.audio_channels == 2 && dualAudios[1].properties.audio_channels == 6,
             "Compress dual audio: AAC 2-channel and 6-channel tracks")
         try check(dualAudios.allSatisfy { $0.codec.uppercased().contains("AAC") }, "Compress dual audio: both tracks are AAC")
@@ -287,8 +317,8 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let md5Source0 = try audioMD5(dualSource, 0), md5Source1 = try audioMD5(dualSource, 1)
         // MP4 puts the default audio track first, so compare the tracks regardless of order.
         try check(md5Source0.hasPrefix("MD5=") && Set([md5Source0, md5Source1]) == Set([try audioMD5(dualOut, 0), try audioMD5(dualOut, 1)]), "AAC sources are copied bit for bit")
-        let defaultAudio = dualAudioModel.tracks.first { $0.kind == "audio" && $0.isDefault }
-        try check(dualProbe.tracks.first { $0.type == "audio" }?.properties.audio_channels == defaultAudio?.audioChannels, "Compress MP4: the default audio track comes first")
+        let defaultAudio = dualAudioModel.tracks.first { $0.kind == .audio && $0.isDefault }
+        try check(dualProbe.tracks.first { $0.kind == .audio }?.properties.audio_channels == defaultAudio?.audioChannels, "Compress MP4: the default audio track comes first")
         // A non-AAC source (AC-3 5.1) is still re-encoded to AAC and keeps its six channels.
         let ac3Model = AppModel()
         await ac3Model.importFiles([fixture.appendingPathComponent("ac3-51.mkv")])
@@ -297,13 +327,13 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let ac3Out = run.appendingPathComponent("ac3 compress.mp4")
         await ac3Model.export(to: ac3Out)
         if !fm.fileExists(atPath: ac3Out.path) { throw MuxError.message("AC-3 compress failed: " + (ac3Model.error ?? "no error reported")) }
-        let ac3Audio = try Engine.identify(ac3Out, engine: engine).tracks.filter { $0.type == "audio" }
+        let ac3Audio = try Engine.identify(ac3Out, engine: engine).tracks.filter { $0.kind == .audio }
         try check(ac3Audio.count == 1 && ac3Audio[0].codec.uppercased().contains("AAC") && ac3Audio[0].properties.audio_channels == 6, "AC-3 5.1 source is re-encoded to AAC 5.1")
         // A delay on a re-encoded track must survive Compress (it is applied in the remux that feeds HandBrake).
         let delayModel = AppModel()
         await delayModel.importFiles([fixture.appendingPathComponent("ac3-51.mkv")])
         for track in delayModel.tracks { delayModel.boolBinding(track.id, \.enabled).wrappedValue = true }
-        for track in delayModel.tracks where track.kind == "audio" { delayModel.intBinding(track.id, \.delayMs).wrappedValue = 1000 }
+        for track in delayModel.tracks where track.kind == .audio { delayModel.intBinding(track.id, \.delayMs).wrappedValue = 1000 }
         delayModel.exportMode = .compress
         let delayOut = run.appendingPathComponent("ac3 delay compress.mp4")
         await delayModel.export(to: delayOut)
@@ -376,9 +406,9 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         enqueueEnabled(modeQueue, output: run.appendingPathComponent("queue-after-compress.mkv"))
         await modeQueue.waitForQueueIdle()
         let compressedQueued = try Engine.identify(run.appendingPathComponent("queue-compress.mp4"), engine: engine)
-        try check(compressedQueued.tracks.first { $0.type == "video" }!.codec.uppercased().contains("HEVC"), "Queued compress job uses Compress mode")
+        try check(compressedQueued.tracks.first { $0.kind == .video }!.codec.uppercased().contains("HEVC"), "Queued compress job uses Compress mode")
         let muxQueued = try Engine.identify(run.appendingPathComponent("queue-after-compress.mkv"), engine: engine)
-        try check(muxQueued.tracks.first { $0.type == "video" }!.codec.uppercased().contains("AVC"), "Following queued job uses Mux mode")
+        try check(muxQueued.tracks.first { $0.kind == .video }!.codec.uppercased().contains("AVC"), "Following queued job uses Mux mode")
         // A queued job keeps the encoder it was queued with, even if the toolbar toggle changes before it runs.
         let savedEncoder = CompressEncoder.current
         CompressEncoder.current = .software
@@ -406,17 +436,17 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let snap = AppModel()
         await snap.importFiles([video, fixture.appendingPathComponent("国语音轨.m4a")])
         for track in snap.tracks { snap.boolBinding(track.id, \.enabled).wrappedValue = true }
-        let audioTrack = snap.tracks.first { $0.kind == "audio" }!
+        let audioTrack = snap.tracks.first { $0.kind == .audio }!
         snap.binding(audioTrack.id, \.name).wrappedValue = "Queued Snapshot"
         snap.enqueueExport(to: run.appendingPathComponent("queue-snap-1.mkv"))
         await snap.importFiles([video, fixture.appendingPathComponent("国语音轨.m4a")])
         for track in snap.tracks { snap.boolBinding(track.id, \.enabled).wrappedValue = true }
-        let audioAgain = snap.tracks.first { $0.kind == "audio" }!
+        let audioAgain = snap.tracks.first { $0.kind == .audio }!
         snap.binding(audioAgain.id, \.name).wrappedValue = "After Enqueue Edit"
         snap.enqueueExport(to: run.appendingPathComponent("queue-snap-2.mkv"))
         await snap.waitForQueueIdle()
         let snap1 = try Engine.identify(run.appendingPathComponent("queue-snap-1.mkv"), engine: engine)
-        try check(snap1.tracks.first { $0.type == "audio" }?.properties.track_name == "Queued Snapshot", "Queued job keeps track plan from enqueue time")
+        try check(snap1.tracks.first { $0.kind == .audio }?.properties.track_name == "Queued Snapshot", "Queued job keeps track plan from enqueue time")
         let dup = AppModel()
         await dup.importFiles([video])
         let dupPath = run.appendingPathComponent("queue-dup.mkv")
@@ -462,15 +492,15 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let discClips = try BluRayISO.mainClips(under: discRoot)
         try check(discClips.map(\.lastPathComponent) == ["00000.m2ts", "00001.m2ts"], "Blu-ray main title is the longest-running playlist, not the biggest file")
         let discProbe = try Engine.identify(discClips[0], engine: engine)
-        try check(discProbe.tracks.contains { $0.type == "video" } && discProbe.tracks.contains { $0.type == "audio" }, "Blu-ray main title clip lists its audio track")
+        try check(discProbe.tracks.contains { $0.kind == .video } && discProbe.tracks.contains { $0.kind == .audio }, "Blu-ray main title clip lists its audio track")
         let discSourceID = UUID()
         let discSource = MediaSource(id: discSourceID, url: discClips[0], container: "MPEG-TS", byteSize: 1_000_000, appendedParts: Array(discClips.dropFirst()))
-        let discTracks = discProbe.tracks.filter { ["video", "audio"].contains($0.type) }.map { MediaTrack(sourceID: discSourceID, trackID: $0.id, kind: $0.type, codec: $0.codec, name: "", language: "und", isDefault: false, isForced: false, enabled: true, detail: "") }
+        let discTracks = discProbe.tracks.filter { [TrackKind.video, .audio].contains($0.kind) }.map { MediaTrack(sourceID: discSourceID, trackID: $0.id, kind: $0.kind!, codec: $0.codec, name: "", language: "und", isDefault: false, isForced: false, enabled: true, detail: "") }
         let discOut = run.appendingPathComponent("blu-ray main title.mkv")
         _ = try Engine.export(plan: ExportPlan(sources: [discSource], tracks: discTracks), output: discOut, engine: engine, job: RunningJob()) { _ in }
         let discOutProbe = try Engine.identify(discOut, engine: engine)
         let discSeconds = Double(discOutProbe.container.properties?.duration ?? 0) / 1_000_000_000
-        try check(discOutProbe.tracks.contains { $0.type == "audio" } && discSeconds > 3.0, "Blu-ray main title export appends all clips and keeps audio (\(discSeconds) s)")
+        try check(discOutProbe.tracks.contains { $0.kind == .audio } && discSeconds > 3.0, "Blu-ray main title export appends all clips and keeps audio (\(discSeconds) s)")
         let bdmvRoot = fixture.appendingPathComponent("bdmv-title-fixture")
         let playlistDir = bdmvRoot.appendingPathComponent("BDMV/PLAYLIST", isDirectory: true)
         let streamDir = bdmvRoot.appendingPathComponent("BDMV/STREAM", isDirectory: true)

@@ -56,16 +56,21 @@ xcrun swiftc -disable-sandbox -swift-version 5 -target arm64-apple-macosx26.0 \
   "$ROOT/Sources/Muxie/QueuePersistence.swift" "$ROOT/Sources/Muxie/ExportNotifications.swift" \
   "$ROOT/Sources/Muxie/AppModel.swift" "$ROOT/Sources/Muxie/AppModel+Queue.swift" "$ROOT/Sources/Muxie/AppModel+Disc.swift" \
   "$ROOT/Sources/Muxie/AppModel+ReleaseName.swift" "$ROOT/Sources/Muxie/TrackAutoSelect.swift" "$ROOT/Sources/Muxie/SubtitleCharset.swift" \
-  "$ROOT/Sources/Muxie/BluRayISO.swift" "$ROOT/Sources/Muxie/DVDVideo.swift" "$ROOT/Sources/Muxie/DVDExtract.swift" "$ROOT/Tests/Integration.swift" "$ROOT/Tests/DVDFixture.swift" \
+  "$ROOT/Sources/Muxie/BluRayISO.swift" "$ROOT/Sources/Muxie/DVDVideo.swift" "$ROOT/Sources/Muxie/DVDExtract.swift" \
+  "$ROOT/Sources/Muxie/MP4Remux.swift" "$ROOT/Sources/Muxie/Tracks.swift" "$ROOT/Sources/Muxie/L10n.swift" "$ROOT/Sources/Muxie/Preferences.swift" "$ROOT/Sources/Muxie/ReleaseName.swift" \
+  "$ROOT/Tests/Integration.swift" "$ROOT/Tests/DVDFixture.swift" \
   -framework UserNotifications -o "$T/integration"
 # The engine under test is the one bundled in the built app (build.sh first), so tests pass without MKVToolNix installed.
 BUNDLED_BIN="${MUXIE_APP:-$ROOT/dist/Muxie.app}/Contents/Resources/bin"
 [[ -x "$BUNDLED_BIN/mkvmerge" ]] || { echo "Run ./build.sh first: no bundled mkvmerge at $BUNDLED_BIN" >&2; exit 1; }
 [[ -x "$BUNDLED_BIN/HandBrakeCLI" ]] || { echo "Run ./build.sh first: no bundled HandBrakeCLI at $BUNDLED_BIN" >&2; exit 1; }
+[[ -x "$BUNDLED_BIN/ffmpeg" ]] || { echo "Run ./build.sh first: no bundled ffmpeg at $BUNDLED_BIN" >&2; exit 1; }
 ditto "$BUNDLED_BIN" "$T/bin"
 xattr -dr com.apple.quarantine "$T/bin" 2>/dev/null || true
-if otool -L "$T/bin/mkvmerge" "$T/bin/HandBrakeCLI" "$T"/bin/lib/*.dylib 2>/dev/null | awk '{print $1}' | grep -E '^(/opt/|/usr/local/|/Users/|/Applications/)' ; then echo 'Bundled tools link to a library outside the app.' >&2; exit 1; fi
+if otool -L "$T/bin/mkvmerge" "$T/bin/HandBrakeCLI" "$T/bin/ffmpeg" "$T"/bin/lib/*.dylib 2>/dev/null | awk '{print $1}' | grep -E '^(/opt/|/usr/local/|/Users/|/Applications/)' ; then echo 'Bundled tools link to a library outside the app.' >&2; exit 1; fi
 codesign --force --sign - --timestamp=none "$T/integration"
 xattr -d com.apple.quarantine "$T/integration" 2>/dev/null || true
 "$T/integration" "$T"
+# Pure-logic checks, plus a real MP4 export with the bundled tools.
+MUXIE_BIN_DIR="$T/bin" "$ROOT/unit-test.sh"
 echo "Test fixtures and outputs: $T"
