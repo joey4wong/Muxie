@@ -102,19 +102,19 @@ enum BluRayISO {
         do {
             switch layout {
             case .unknown:
-                throw MuxError.message("Unrecognized disc image.")
+                throw MuxError.message(L10n.string("Unrecognized disc image."))
             case .dvd:
                 let plan = try dvdMainTitle(iso: iso, mount: mountPoint)
                 let folder = fm.temporaryDirectory.appendingPathComponent("Muxie DVD probe \(UUID().uuidString)", isDirectory: true)
                 probeFolder = folder
                 // mkvmerge identifies the tracks from the start of the title; the full title is copied at export.
                 let head = try DVDExtract.extract(plan: plan, folder: folder, limitBytes: 48 << 20)
-                if head.scrambledPackets > 0 { throw MuxError.message("This DVD image is encrypted (CSS). Muxie does not decrypt discs.") }
+                if head.scrambledPackets > 0 { throw MuxError.message(L10n.string("This DVD image is encrypted (CSS). Muxie does not decrypt discs.")) }
                 dvd = plan
                 clips = [head.vob]
             case .bluRay:
                 clips = try mainClips(under: mountPoint)
-                if clips.isEmpty { throw MuxError.message("No Blu-ray playlist or feature file was found on this disc image.") }
+                if clips.isEmpty { throw MuxError.message(L10n.string("No Blu-ray playlist or feature file was found on this disc image.")) }
             }
         } catch {
             if let probeFolder { try? fm.removeItem(at: probeFolder) }
@@ -140,13 +140,13 @@ enum BluRayISO {
     /// The DVD main title, chosen and laid out from the IFO navigation files (as a DVD player or MakeMKV does),
     /// never from VOB file sizes: those can overlap or point past the end of the image.
     static func dvdMainTitle(iso: URL, mount: URL) throws -> DVDTitlePlan {
-        guard let videoTS = childDirectory(named: "VIDEO_TS", in: mount) else { throw MuxError.message("No DVD title was found on this disc image.") }
+        guard let videoTS = childDirectory(named: "VIDEO_TS", in: mount) else { throw MuxError.message(L10n.string("No DVD title was found on this disc image.")) }
         func read(_ name: String) -> [UInt8]? {
             guard let file = childFile(named: name, in: videoTS) ?? childFile(named: name.replacingOccurrences(of: ".IFO", with: ".BUP"), in: videoTS),
                   let data = try? Data(contentsOf: file) else { return nil }
             return [UInt8](data)
         }
-        guard let vmg = read("VIDEO_TS.IFO") else { throw MuxError.message("VIDEO_TS.IFO cannot be read from this disc image.") }
+        guard let vmg = read("VIDEO_TS.IFO") else { throw MuxError.message(L10n.string("VIDEO_TS.IFO cannot be read from this disc image.")) }
         return try DVDVideo.mainTitle(iso: iso, vmg: vmg) { read(String(format: "VTS_%02d_0.IFO", $0)) }
     }
 
@@ -167,13 +167,13 @@ enum BluRayISO {
         let entities: [[String: Any]]
         if let dict = root as? [String: Any], let list = dict["system-entities"] as? [[String: Any]] { entities = list }
         else if let list = root as? [[String: Any]] { entities = list }
-        else { throw MuxError.message("Could not mount \(isoName).") }
+        else { throw MuxError.message(L10n.format("Could not mount %@.", isoName)) }
         let devices = entities.compactMap { ($0["dev-entry"] as? String) ?? ($0["device"] as? String) }
         let wholeDisk = devices.min(by: { $0.count < $1.count })
         let mountPath = entities.compactMap { $0["mount-point"] as? String }.first
         guard let wholeDisk, let mountPath else {
             if let wholeDisk { detachDevice(wholeDisk) }
-            throw MuxError.message("Could not mount \(isoName).")
+            throw MuxError.message(L10n.format("Could not mount %@.", isoName))
         }
         return (wholeDisk, URL(fileURLWithPath: mountPath, isDirectory: true))
     }

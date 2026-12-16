@@ -6,7 +6,7 @@ import AppKit
 
 /// Export jobs listed at the top of the main window (running, queued and finished). Hidden when there are none.
 struct QueueStripView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     private let rowHeight: CGFloat = 46
     private let rowSpacing: CGFloat = 6
     @State private var showingAllJobs = false
@@ -50,11 +50,16 @@ struct QueueStripView: View {
             .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
         }
     }
+    private func rowSubtitle(_ job: QueueJob) -> String {
+        if job.isRunning || job.isPaused { return job.statusSubtitle }
+        let status = job.state == .done && job.warning != nil ? L10n.format("%@ with warnings", job.statusTitle) : job.statusTitle
+        return job.mode.displayLabel + " · " + status
+    }
     @ViewBuilder private func queueRow(_ job: QueueJob) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(job.output.lastPathComponent).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                Text(job.isRunning || job.isPaused ? job.statusSubtitle : job.mode.label + " · " + job.statusTitle + (job.state == .done && job.warning != nil ? " with warnings" : "")).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                Text(rowSubtitle(job)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             if job.isRunning || job.isPaused {

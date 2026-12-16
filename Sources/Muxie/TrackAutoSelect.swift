@@ -3,15 +3,16 @@
 
 import Foundation
 
-/// Checks the tracks of a newly opened video: the first video, the best audio, one English and one Chinese subtitle.
+/// Checks the tracks of a newly opened video: the first video, the best audio, and one subtitle for each preferred
+/// language (Settings; English and Chinese unless changed).
 enum TrackAutoSelect {
-    static func apply(_ tracks: inout [MediaTrack]) {
-        if let video = tracks.firstIndex(where: { $0.kind == "video" }) { tracks[video].enabled = true }
+    static func apply(_ tracks: inout [MediaTrack], subtitleLanguages: [String] = Preferences.subtitleLanguages) {
+        if let video = tracks.firstIndex(where: { $0.kind == .video }) { tracks[video].enabled = true }
         if let audio = bestAudio(in: tracks) {
             tracks[audio].enabled = true
-            for index in tracks.indices where tracks[index].kind == "audio" { tracks[index].isDefault = index == audio }
+            for index in tracks.indices where tracks[index].kind == .audio { tracks[index].isDefault = index == audio }
         }
-        for language in ["en", "zh"] {
+        for language in subtitleLanguages {
             if let subtitle = bestSubtitle(in: tracks, language: language) { tracks[subtitle].enabled = true }
         }
     }
@@ -34,7 +35,7 @@ enum TrackAutoSelect {
     }
 
     static func bestAudio(in tracks: [MediaTrack]) -> Int? {
-        let audio = tracks.indices.filter { tracks[$0].kind == "audio" }
+        let audio = tracks.indices.filter { tracks[$0].kind == .audio }
         let main = audio.filter { !isSecondary(tracks[$0]) }
         let pool = main.isEmpty ? audio : main
         return pool.max { lhs, rhs in
@@ -46,7 +47,7 @@ enum TrackAutoSelect {
     }
 
     static func bestSubtitle(in tracks: [MediaTrack], language: String) -> Int? {
-        let candidates = tracks.indices.filter { tracks[$0].kind == "subtitles" && LanguageTag.base(tracks[$0].language) == language && !isSecondary(tracks[$0]) }
+        let candidates = tracks.indices.filter { tracks[$0].kind == .subtitles && LanguageTag.base(tracks[$0].language) == language && !isSecondary(tracks[$0]) }
         return candidates.max { lhs, rhs in
             let lKey = (subtitleScore(tracks[lhs]), -lhs), rKey = (subtitleScore(tracks[rhs]), -rhs)
             return lKey < rKey

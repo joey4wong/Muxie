@@ -190,10 +190,10 @@ extension DVDFixture {
         let head = try DVDExtract.extract(plan: plan, folder: probeFolder, limitBytes: 48 << 20)
         let probe = try Engine.identify(head.vob, engine: engine)
         let sourceID = UUID()
-        var tracks = probe.tracks.filter { ["video", "audio"].contains($0.type) }.map { MediaTrack(sourceID: sourceID, trackID: $0.id, kind: $0.type, codec: $0.codec, name: "", language: "und", isDefault: false, isForced: false, enabled: true, detail: "") }
+        var tracks = probe.tracks.filter { [TrackKind.video, .audio].contains($0.kind) }.map { MediaTrack(sourceID: sourceID, trackID: $0.id, kind: $0.kind!, codec: $0.codec, name: "", language: "und", isDefault: false, isForced: false, enabled: true, detail: "") }
         tracks = AppModel.dvdTracks(tracks, plan: plan, probe: probe, sourceID: sourceID)
         for i in tracks.indices { tracks[i].enabled = true }
-        try check(tracks.map(\.kind) == ["video", "audio", "audio", "subtitles", "subtitles"] && tracks.filter { $0.kind == "audio" }.map(\.language) == ["en", "ja"], "DVD import lists video, IFO-labelled audio and the subtitle streams")
+        try check(tracks.map(\.kind.rawValue) == ["video", "audio", "audio", "subtitles", "subtitles"] && tracks.filter { $0.kind == .audio }.map(\.language) == ["en", "ja"], "DVD import lists video, IFO-labelled audio and the subtitle streams")
         let source = MediaSource(id: sourceID, url: head.vob, originURL: iso, container: "DVD-Video", byteSize: plan.bytes, dvd: plan)
         try check(ExportSpace.requiredBytes(mode: .mux, plan: ExportPlan(sources: [source], tracks: tracks)) == plan.bytes * 2, "DVD export space counts the title copy")
         let output = run.appendingPathComponent("dvd title.mkv")
@@ -293,8 +293,8 @@ extension DVDFixture {
             print("SKIP: hdiutil cannot attach disc images here (\(error.components(separatedBy: .newlines).last ?? ""))")
             return
         }
-        try check(model.sources.count == 1 && model.sources[0].dvd != nil && model.tracks.map(\.kind) == ["video", "audio", "audio", "subtitles", "subtitles"], "DVD ISO opens through a mount: IFO title, audio and subtitle tracks (\(model.error ?? ""))")
-        for i in model.tracks.indices { model.tracks[i].enabled = model.tracks[i].kind != "subtitles" || model.tracks[i].language == "en" }
+        try check(model.sources.count == 1 && model.sources[0].dvd != nil && model.tracks.map(\.kind.rawValue) == ["video", "audio", "audio", "subtitles", "subtitles"], "DVD ISO opens through a mount: IFO title, audio and subtitle tracks (\(model.error ?? ""))")
+        for i in model.tracks.indices { model.tracks[i].enabled = model.tracks[i].kind != .subtitles || model.tracks[i].language == "en" }
         let out = run.appendingPathComponent("mounted dvd.mkv")
         await model.export(to: out)
         let probe = try Engine.identify(out, engine: Engine.executable!)
@@ -315,13 +315,13 @@ extension DVDFixture {
         let head = try DVDExtract.extract(plan: plan, folder: run.appendingPathComponent("dvd-probe-c"), limitBytes: 48 << 20)
         let probe = try Engine.identify(head.vob, engine: engine)
         let sourceID = UUID()
-        var tracks = probe.tracks.filter { ["video", "audio"].contains($0.type) }.map { MediaTrack(sourceID: sourceID, trackID: $0.id, kind: $0.type, codec: $0.codec, name: "", language: "und", isDefault: false, isForced: false, enabled: true, detail: "", audioChannels: $0.properties.audio_channels, isAAC: false, pixelHeight: 480) }
+        var tracks = probe.tracks.filter { [TrackKind.video, .audio].contains($0.kind) }.map { MediaTrack(sourceID: sourceID, trackID: $0.id, kind: $0.kind!, codec: $0.codec, name: "", language: "und", isDefault: false, isForced: false, enabled: true, detail: "", audioChannels: $0.properties.audio_channels, isAAC: false, pixelHeight: 480) }
         tracks = AppModel.dvdTracks(tracks, plan: plan, probe: probe, sourceID: sourceID)
         for i in tracks.indices { tracks[i].enabled = true }
         let source = MediaSource(id: sourceID, url: head.vob, originURL: iso, container: "DVD-Video", byteSize: plan.bytes, dvd: plan)
         let out = run.appendingPathComponent("dvd compressed.mp4")
         let note = try Engine.exportCompressed(plan: ExportPlan(sources: [source], tracks: tracks), output: out, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob()) { _ in }
         let outProbe = try Engine.identify(out, engine: engine)
-        try check(outProbe.tracks.first?.codec.contains("HEVC") == true && outProbe.tracks.filter { $0.type == "audio" }.map { $0.properties.language ?? "" } == ["eng", "jpn"] && outProbe.tracks.filter { $0.type == "subtitles" }.isEmpty && (note ?? "").contains("2 picture subtitles"), "DVD compress to MP4: audio languages kept, DVD picture subtitles left out with a note")
+        try check(outProbe.tracks.first?.codec.contains("HEVC") == true && outProbe.tracks.filter { $0.kind == .audio }.map { $0.properties.language ?? "" } == ["eng", "jpn"] && outProbe.tracks.filter { $0.kind == .subtitles }.isEmpty && (note ?? "").contains("Picture subtitles left out (2, VobSub)"), "DVD compress to MP4: audio languages kept, DVD picture subtitles left out with a note")
     }
 }

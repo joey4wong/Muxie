@@ -59,29 +59,35 @@ private struct TransparentWindow: NSViewRepresentable {
 }
 private struct FrostedBackdrop: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         Group {
             if reduceTransparency { GlassBackdrop() }
             else {
                 ZStack {
                     BehindWindowBlur()
-                    Color.black.opacity(0.38)
+                    // Smoky graphite in dark mode; a milky veil in light mode.
+                    (colorScheme == .dark ? Color.black.opacity(0.38) : Color.white.opacity(0.30))
                 }.ignoresSafeArea()
             }
         }.background(TransparentWindow())
     }
 }
-/// The one high-contrast control on screen: solid white with dark text.
+/// The one high-contrast control on screen: solid white with dark text (inverted in light mode).
 struct PrimarySolidButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var colorScheme
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(Color.black.opacity(enabled ? 0.9 : 0.4))
-            .background(Capsule().fill(Color.white.opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.35)))
+        let fill: Color = colorScheme == .dark ? .white : .black
+        let text: Color = colorScheme == .dark ? .black : .white
+        let fillOpacity: Double = enabled ? (configuration.isPressed ? 0.8 : 1) : 0.35
+        return configuration.label.foregroundStyle(text.opacity(enabled ? 0.9 : 0.5))
+            .background(Capsule().fill(fill.opacity(fillOpacity)))
             .shadow(color: .black.opacity(enabled ? 0.25 : 0), radius: 8, y: 3)
     }
 }
 struct ContentView: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var targeted = false
     @State private var showCompactInspector = false
     @State private var showQuality = false
@@ -106,7 +112,7 @@ struct ContentView: View {
                 }
                 .help("Compress quality").disabled(model.importing)
                 .popover(isPresented: $showQuality, arrowEdge: .bottom) {
-                    CompressQualityPanel(encoder: CompressEncoder(rawValue: encoderRaw) ?? .software).environmentObject(model)
+                    CompressQualityPanel(encoder: CompressEncoder(rawValue: encoderRaw) ?? .software).environment(model)
                 }
             }
             if !model.sources.isEmpty {
@@ -213,10 +219,11 @@ struct ContentView: View {
         }
         .onDrop(of: [UTType.fileURL], isTargeted: $targeted) { providers in handleDrop(providers) }
     }
-    /// One glass capsule holding both modes; a glass indicator slides between them.
+    /// One glass capsule holding the available modes; a glass indicator slides between them.
     private var modeSwitch: some View {
-        GlassSegmented(options: model.compressEligible ? ExportMode.allCases : [.mux], label: \.label,
-                       selection: Binding(get: { model.exportMode }, set: { model.exportMode = $0 }), segmentWidth: 104)
+        let selection = Binding(get: { model.exportMode }, set: { model.exportMode = $0 })
+        return GlassSegmented(options: model.availableModes, label: \.displayLabel, selection: selection, segmentWidth: 104)
+            .help("Mux: MKV, tracks copied. MP4: lossless remux to MP4. Compress: re-encode to a smaller HEVC MP4.")
     }
     private var emptyState: some View {
         VStack(spacing: 24) {
@@ -229,11 +236,11 @@ struct ContentView: View {
     private func trackList(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: WorkspaceLayout.filterGap) {
             HStack(spacing: 3) {
-                ForEach(["All", "Video", "Audio", "Subtitles"], id: \.self) { filter in
+                ForEach(TrackFilter.allCases, id: \.self) { filter in
                     Button { model.filter = filter } label: {
                         HStack(spacing: 5) {
-                            Text(filter)
-                            Text("\(model.tracks.filter { filter == "All" || $0.filterName == filter }.count)")
+                            Text(filter.label)
+                            Text("\(model.tracks.filter { filter.includes($0) }.count)")
                                 .font(.system(size: 10, weight: .medium, design: .rounded)).opacity(0.55)
                         }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 8)
                             .foregroundStyle(model.filter == filter ? Color.primary : Color.secondary)
@@ -311,16 +318,16 @@ struct ContentView: View {
                     Text("Language").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                     Picker("Language", selection: model.binding(track.id, \.language)) {
                         let languages = [("und", "Unspecified"), ("en", "English"), ("zh", "Chinese"), ("zh-Hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)"), ("yue", "Cantonese"), ("ja", "Japanese"), ("ko", "Korean"), ("fr", "French"), ("de", "German"), ("es", "Spanish"), ("it", "Italian"), ("pt", "Portuguese"), ("ru", "Russian")]
-                        ForEach(languages, id: \.0) { item in Text(item.1).tag(item.0) }
+                        ForEach(languages, id: \.0) { item in Text(LocalizedStringKey(item.1)).tag(item.0) }
                         if !languages.contains(where: { $0.0 == track.language }) { Text(track.language).tag(track.language) }
                     }.labelsHidden().pickerStyle(.menu).controlSize(.regular).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Divider()
                 Toggle("Default", isOn: model.boolBinding(track.id, \.isDefault)).font(.system(size: 12)).toggleStyle(.switch).controlSize(.small)
-                if track.kind == "subtitles" {
+                if track.kind == .subtitles {
                     Toggle("Forced", isOn: model.boolBinding(track.id, \.isForced)).font(.system(size: 12)).toggleStyle(.switch).controlSize(.small)
                 }
-                if track.kind == "audio" || track.kind == "subtitles" {
+                if track.kind == .audio || track.kind == .subtitles {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Delay (ms)").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                         HStack(spacing: 8) {
@@ -393,9 +400,10 @@ struct GlassSegmented<Option: Hashable>: View {
     }
 }
 struct CompressQualityPanel: View {
-    @EnvironmentObject var model: AppModel
+    @Environment(AppModel.self) private var model
     let encoder: CompressEncoder
     var body: some View {
+        @Bindable var model = model
         let profile = model.compressProfile
         VStack(alignment: .leading, spacing: 14) {
             GlassSegmented(options: CompressRateMode.allCases, label: \.label, selection: $model.compressQuality.mode, segmentWidth: 88, segmentHeight: 30)
@@ -408,13 +416,13 @@ struct CompressQualityPanel: View {
                     let range = CompressQuality.x265RFRange
                     let value = model.compressQuality.x265RF ?? profile.rf
                     Text("RF \(value)").font(.system(size: 12, weight: .medium, design: .monospaced))
-                    Slider(value: Binding(get: { Double(value) }, set: { model.compressQuality.x265RF = Int($0.rounded()) }), in: Double(range.lowerBound)...Double(range.upperBound), step: 1).tint(Color.white.opacity(0.75))
+                    Slider(value: Binding(get: { Double(value) }, set: { model.compressQuality.x265RF = Int($0.rounded()) }), in: Double(range.lowerBound)...Double(range.upperBound), step: 1).tint(Color.primary.opacity(0.75))
                     Text("Lower RF: better picture, bigger file. Default \(profile.rf).").font(.system(size: 11)).foregroundStyle(.secondary)
                 } else {
                     let range = CompressQuality.vtQualityRange
                     let value = model.compressQuality.vtQuality ?? profile.quality
                     Text("Quality \(value)").font(.system(size: 12, weight: .medium, design: .monospaced))
-                    Slider(value: Binding(get: { Double(value) }, set: { model.compressQuality.vtQuality = Int($0.rounded()) }), in: Double(range.lowerBound)...Double(range.upperBound), step: 1).tint(Color.white.opacity(0.75))
+                    Slider(value: Binding(get: { Double(value) }, set: { model.compressQuality.vtQuality = Int($0.rounded()) }), in: Double(range.lowerBound)...Double(range.upperBound), step: 1).tint(Color.primary.opacity(0.75))
                     Text("Higher quality: better picture, bigger file. Default \(profile.quality).").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             case .targetSize:
@@ -453,6 +461,8 @@ struct AboutView: View {
             Text("GPL-2.0-only").font(.system(size: 11)).foregroundStyle(.secondary)
             Link("MKVToolNix", destination: URL(string: "https://mkvtoolnix.download/")!).font(.system(size: 11))
             Text("© Moritz Bunkus and contributors").font(.system(size: 10)).foregroundStyle(.tertiary)
+            Link("FFmpeg", destination: URL(string: "https://ffmpeg.org/")!).font(.system(size: 11))
+            Text("LGPL-2.1-or-later · © the FFmpeg developers").font(.system(size: 10)).foregroundStyle(.tertiary)
             Button("Done") { dismiss() }.buttonStyle(NeutralGlassButtonStyle()).keyboardShortcut(.defaultAction).padding(.top, 8)
         }.padding(30).frame(width: 320)
     }

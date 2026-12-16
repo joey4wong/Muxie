@@ -17,6 +17,7 @@ fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/muxie-tests.XXXXXX")"
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata:s:a:0 language=eng "$T/测试影片 sample.mp4"
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'sine=frequency=660:sample_rate=48000' -t 8 -c:a aac "$T/国语音轨.m4a"
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=44100' -t 2 -c:v wmv2 -c:a wmav2 "$T/Windows Media sample.wmv"
 printf '1\n00:00:00,500 --> 00:00:03,500\n你好，Muxie。\n' > "$T/简体中文.srt"
 printf '1\n00:00:00,500 --> 00:00:03,500\nHello, Muxie.\n' > "$T/English.srt"
 # Letterboxed 1080p: an 800-pixel-high picture with black bars (HandBrake would crop to 1920x800 by default).
@@ -51,21 +52,26 @@ done
   -map 0:v -map '[a0]' -map '[a1]' -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata:s:a:0 language=eng -metadata:s:a:1 language=eng "$T/dual-audio.mp4"
 xcrun swiftc -disable-sandbox -swift-version 5 -target arm64-apple-macosx26.0 \
   "$ROOT/Sources/Muxie/WorkspaceLayout.swift" "$ROOT/Sources/Muxie/Engine.swift" "$ROOT/Sources/Muxie/Compress.swift" \
-  "$ROOT/Sources/Muxie/ExportSpace.swift" "$ROOT/Sources/Muxie/IdleSleepActivity.swift" "$ROOT/Sources/Muxie/TempFileRegistry.swift" \
+  "$ROOT/Sources/Muxie/ExportSpace.swift" "$ROOT/Sources/Muxie/IdleSleepActivity.swift" "$ROOT/Sources/Muxie/TempFileRegistry.swift" "$ROOT/Sources/Muxie/WMVImport.swift" \
   "$ROOT/Sources/Muxie/ExportQueue.swift" "$ROOT/Sources/Muxie/JobProgress.swift" "$ROOT/Sources/Muxie/VideoHDR.swift" \
   "$ROOT/Sources/Muxie/QueuePersistence.swift" "$ROOT/Sources/Muxie/ExportNotifications.swift" \
   "$ROOT/Sources/Muxie/AppModel.swift" "$ROOT/Sources/Muxie/AppModel+Queue.swift" "$ROOT/Sources/Muxie/AppModel+Disc.swift" \
   "$ROOT/Sources/Muxie/AppModel+ReleaseName.swift" "$ROOT/Sources/Muxie/TrackAutoSelect.swift" "$ROOT/Sources/Muxie/SubtitleCharset.swift" \
-  "$ROOT/Sources/Muxie/BluRayISO.swift" "$ROOT/Sources/Muxie/DVDVideo.swift" "$ROOT/Sources/Muxie/DVDExtract.swift" "$ROOT/Tests/Integration.swift" "$ROOT/Tests/DVDFixture.swift" \
+  "$ROOT/Sources/Muxie/BluRayISO.swift" "$ROOT/Sources/Muxie/DVDVideo.swift" "$ROOT/Sources/Muxie/DVDExtract.swift" \
+  "$ROOT/Sources/Muxie/MP4Remux.swift" "$ROOT/Sources/Muxie/Tracks.swift" "$ROOT/Sources/Muxie/L10n.swift" "$ROOT/Sources/Muxie/Preferences.swift" "$ROOT/Sources/Muxie/ReleaseName.swift" \
+  "$ROOT/Tests/Integration.swift" "$ROOT/Tests/DVDFixture.swift" \
   -framework UserNotifications -o "$T/integration"
 # The engine under test is the one bundled in the built app (build.sh first), so tests pass without MKVToolNix installed.
 BUNDLED_BIN="${MUXIE_APP:-$ROOT/dist/Muxie.app}/Contents/Resources/bin"
 [[ -x "$BUNDLED_BIN/mkvmerge" ]] || { echo "Run ./build.sh first: no bundled mkvmerge at $BUNDLED_BIN" >&2; exit 1; }
 [[ -x "$BUNDLED_BIN/HandBrakeCLI" ]] || { echo "Run ./build.sh first: no bundled HandBrakeCLI at $BUNDLED_BIN" >&2; exit 1; }
+[[ -x "$BUNDLED_BIN/ffmpeg" ]] || { echo "Run ./build.sh first: no bundled ffmpeg at $BUNDLED_BIN" >&2; exit 1; }
 ditto "$BUNDLED_BIN" "$T/bin"
 xattr -dr com.apple.quarantine "$T/bin" 2>/dev/null || true
-if otool -L "$T/bin/mkvmerge" "$T/bin/HandBrakeCLI" "$T"/bin/lib/*.dylib 2>/dev/null | awk '{print $1}' | grep -E '^(/opt/|/usr/local/|/Users/|/Applications/)' ; then echo 'Bundled tools link to a library outside the app.' >&2; exit 1; fi
+if otool -L "$T/bin/mkvmerge" "$T/bin/HandBrakeCLI" "$T/bin/ffmpeg" "$T"/bin/lib/*.dylib 2>/dev/null | awk '{print $1}' | grep -E '^(/opt/|/usr/local/|/Users/|/Applications/)' ; then echo 'Bundled tools link to a library outside the app.' >&2; exit 1; fi
 codesign --force --sign - --timestamp=none "$T/integration"
 xattr -d com.apple.quarantine "$T/integration" 2>/dev/null || true
 "$T/integration" "$T"
+# Pure-logic checks, plus a real MP4 export with the bundled tools.
+MUXIE_BIN_DIR="$T/bin" "$ROOT/unit-test.sh"
 echo "Test fixtures and outputs: $T"
