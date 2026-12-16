@@ -96,7 +96,7 @@ extension Engine {
     static func mp4LeftOutNote(_ tracks: [MediaTrack]) -> String? {
         guard !tracks.isEmpty else { return nil }
         let list = tracks.map { "\($0.kindName) (\($0.codec))" }.joined(separator: ", ")
-        return L10n.format("Left out because MP4 cannot carry them: %@. Use Mux to keep every track in an MKV, or Compress to convert the audio to AAC.", list)
+        return "Left out because MP4 cannot carry them: \(list). Use Mux to keep every track in an MKV, or Compress to convert the audio to AAC."
     }
 
     static func exportMP4(plan: ExportPlan, output: URL, mkvmerge: URL, ffmpeg: URL, job: RunningJob, progress: @escaping @Sendable (JobProgress) -> Void) throws -> String? {
@@ -120,7 +120,7 @@ extension Engine {
         }
         let wanted = plan.mp4Tracks
         guard let video = wanted.first, video.kind == .video else {
-            throw MuxError.message(L10n.string("MP4 needs a checked H.264, HEVC or AV1 video track."))
+            throw MuxError.message("MP4 needs a checked H.264, HEVC or AV1 video track.")
         }
         let remuxStaging = destination.appendingPathComponent("Muxie temp - \(base) (remux \(tag)).partial.mkv")
         let mp4Staging = destination.appendingPathComponent("Muxie temp - \(base) (mp4 \(tag)).partial.mp4")
@@ -152,7 +152,7 @@ extension Engine {
         }
         guard result.0 == 0, fm.fileExists(atPath: mp4Staging.path) else {
             let tail = result.1.components(separatedBy: .newlines).suffix(8).joined(separator: "\n")
-            throw MuxError.message(L10n.string("FFmpeg could not write the MP4.") + "\n" + tail)
+            throw MuxError.message("FFmpeg could not write the MP4." + "\n" + tail)
         }
         if job.cancelled { throw CancellationError() }
         let notes = try verifyMP4(output: mp4Staging, wanted: wanted, staged: staged, engine: mkvmerge, job: job)
@@ -168,11 +168,11 @@ extension Engine {
         let probe = try identify(output, engine: engine, job: job)
         let container = (probe.container.type ?? "").uppercased()
         guard container.contains("MP4") || container.contains("QUICKTIME") else {
-            throw MuxError.message(L10n.string("The output is not an MP4. No output was saved."))
+            throw MuxError.message("The output is not an MP4. No output was saved.")
         }
         let tracks = probe.tracks.filter { $0.kind != nil }
         guard tracks.count == wanted.count else {
-            throw MuxError.message(L10n.string("Output track count verification failed. No output was saved."))
+            throw MuxError.message("Output track count verification failed. No output was saved.")
         }
         var notes: [String] = []
         for (index, pair) in zip(tracks, wanted).enumerated() {
@@ -184,25 +184,25 @@ extension Engine {
             case .subtitles: codecOK = true
             }
             guard actual.kind == want.kind, codecOK else {
-                throw MuxError.message(L10n.string("Output track verification failed. No output was saved."))
+                throw MuxError.message("Output track verification failed. No output was saved.")
             }
             guard want.kind == .video || LanguageTag.matches(wanted: want.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
-                throw MuxError.message(L10n.string("Output track language verification failed. No output was saved."))
+                throw MuxError.message("Output track language verification failed. No output was saved.")
             }
             if let actualName = actual.properties.track_name, !want.name.isEmpty, actualName != want.name {
-                notes.append(L10n.format("Output track %lld is named \"%@\" instead of \"%@\" in the MP4. The track itself is unchanged.", index + 1, actualName, want.name))
+                notes.append("Output track \(index + 1) is named \"\(actualName)\" instead of \"\(want.name)\" in the MP4. The track itself is unchanged.")
             }
         }
         if let videoTrack = wanted.first(where: { $0.kind == .video }), let profile = videoTrack.dolbyVisionProfile,
            VideoHDR.dolbyVisionProfile(fileURL: output) == nil {
             if profile == 5 {
-                notes.append(L10n.string("Dolby Vision Profile 5 was not kept, so the colours in this file will be wrong. Use Mux for this video."))
+                notes.append("Dolby Vision Profile 5 was not kept, so the colours in this file will be wrong. Use Mux for this video.")
             } else {
-                notes.append(L10n.format("The Dolby Vision (Profile %lld) configuration was not written to the MP4. Players show the HDR10 or SDR base layer.", profile))
+                notes.append("The Dolby Vision (Profile \(profile)) configuration was not written to the MP4. Players show the HDR10 or SDR base layer.")
             }
         }
         if wanted.contains(where: { $0.kind == .subtitles && !$0.codec.uppercased().contains("SUBRIP") && !$0.codec.uppercased().contains("SRT") && !$0.codec.uppercased().contains("TIMED TEXT") }) {
-            notes.append(L10n.string("ASS and WebVTT subtitles were converted to MP4 timed text; their styling was not kept."))
+            notes.append("ASS and WebVTT subtitles were converted to MP4 timed text; their styling was not kept.")
         }
         return notes
     }

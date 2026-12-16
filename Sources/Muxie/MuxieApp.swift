@@ -79,10 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if ExportActivity.shared.active {
             let alert = NSAlert()
-            alert.messageText = L10n.string("Exports in progress")
-            alert.informativeText = L10n.string("Quit and cancel all queued exports?")
-            alert.addButton(withTitle: L10n.string("Continue Exports"))
-            alert.addButton(withTitle: L10n.string("Cancel and Quit"))
+            alert.messageText = "Exports in progress"
+            alert.informativeText = "Quit and cancel all queued exports?"
+            alert.addButton(withTitle: "Continue Exports")
+            alert.addButton(withTitle: "Cancel and Quit")
             if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
             ExportActivity.shared.cancel?(); ExportActivity.shared.terminating = true
             return .terminateLater

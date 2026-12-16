@@ -8,9 +8,9 @@ enum TrackKind: String, Codable, Sendable, CaseIterable {
     case video, audio, subtitles
     var label: String {
         switch self {
-        case .video: return L10n.string("Video")
-        case .audio: return L10n.string("Audio")
-        case .subtitles: return L10n.string("Subtitle")
+        case .video: return "Video"
+        case .audio: return "Audio"
+        case .subtitles: return "Subtitle"
         }
     }
     var symbol: String {
@@ -28,10 +28,10 @@ enum TrackFilter: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .all: return L10n.string("All")
-        case .video: return L10n.string("Video")
-        case .audio: return L10n.string("Audio")
-        case .subtitles: return L10n.string("Subtitles")
+        case .all: return "All"
+        case .video: return "Video"
+        case .audio: return "Audio"
+        case .subtitles: return "Subtitles"
         }
     }
     func includes(_ track: MediaTrack) -> Bool {

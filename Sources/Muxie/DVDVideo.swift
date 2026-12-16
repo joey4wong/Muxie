@@ -62,10 +62,10 @@ final class DVDImageReader {
     }
     deinit { try? handle.close() }
     func read(sector: Int64, count: Int) throws -> [UInt8] {
-        guard sector >= 0, count > 0, sector + Int64(count) <= sectorCount else { throw MuxError.message(L10n.string("The disc image is incomplete: a title points past the end of the file.")) }
+        guard sector >= 0, count > 0, sector + Int64(count) <= sectorCount else { throw MuxError.message("The disc image is incomplete: a title points past the end of the file.") }
         try handle.seek(toOffset: UInt64(sector) * UInt64(DVDVideo.sectorSize))
         let data = try handle.read(upToCount: count * DVDVideo.sectorSize) ?? Data()
-        guard data.count == count * DVDVideo.sectorSize else { throw MuxError.message(L10n.string("The disc image could not be read.")) }
+        guard data.count == count * DVDVideo.sectorSize else { throw MuxError.message("The disc image could not be read.") }
         return [UInt8](data)
     }
 }
@@ -120,7 +120,7 @@ enum DVDVideo {
             guard o >= 0, o + n <= b.count else { return "" }
             return String(bytes: b[o..<(o + n)], encoding: .ascii) ?? ""
         }
-        var bad: MuxError { MuxError.message(L10n.string("The DVD navigation data (IFO) is damaged.")) }
+        var bad: MuxError { MuxError.message("The DVD navigation data (IFO) is damaged.") }
     }
 
     static func bcd(_ v: Int) -> Int { (v >> 4) * 10 + (v & 0x0F) }
@@ -144,7 +144,7 @@ enum DVDVideo {
 
     static func parseVMG(_ data: [UInt8]) throws -> [TitleEntry] {
         let b = Bytes(b: data)
-        guard b.ascii(0, 12) == "DVDVIDEO-VMG" else { throw MuxError.message(L10n.string("VIDEO_TS.IFO is not a DVD-Video manager file.")) }
+        guard b.ascii(0, 12) == "DVDVIDEO-VMG" else { throw MuxError.message("VIDEO_TS.IFO is not a DVD-Video manager file.") }
         let table = Int(try b.u32(0xC4)) * sectorSize
         let count = try b.u16(table)
         var titles: [TitleEntry] = []
@@ -158,7 +158,7 @@ enum DVDVideo {
 
     static func parseVTS(_ data: [UInt8]) throws -> TitleSet {
         let b = Bytes(b: data)
-        guard b.ascii(0, 12) == "DVDVIDEO-VTS" else { throw MuxError.message(L10n.string("A DVD title set file (VTS IFO) is damaged.")) }
+        guard b.ascii(0, 12) == "DVDVIDEO-VTS" else { throw MuxError.message("A DVD title set file (VTS IFO) is damaged.") }
         let titleVOB = try b.u32(0xC4)
         let pttTable = Int(try b.u32(0xC8)) * sectorSize
         let pgciTable = Int(try b.u32(0xCC)) * sectorSize
@@ -341,7 +341,7 @@ enum DVDVideo {
                 if abs(candidate.uniqueSeconds - current.uniqueSeconds) > 1 ? candidate.uniqueSeconds > current.uniqueSeconds : candidate.uniqueSectors > current.uniqueSectors { best = candidate }
             } else { best = candidate }
         }
-        guard let main = best else { throw MuxError.message(L10n.string("No playable DVD title was found in this disc image.")) }
+        guard let main = best else { throw MuxError.message("No playable DVD title was found in this disc image.") }
         let vobStart = main.vtsAbsoluteStart + main.titleSet.titleVOBSector
         var extents: [DVDExtent] = []
         var chapters: [Double] = []

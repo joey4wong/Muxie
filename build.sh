@@ -41,9 +41,6 @@ xcrun swiftc -disable-sandbox -swift-version 5 -O -target arm64-apple-macosx26.0
 cp "$BUILD/Muxie" "$APP/Contents/MacOS/Muxie"
 cp "$PLIST" "$APP/Contents/Info.plist"
 cp "$ROOT/Support/Knot.png" "$APP/Contents/Resources/"
-# Interface translations (English is the key text in the source, so en needs no table).
-for LPROJ in "$ROOT"/Support/*.lproj; do ditto "$LPROJ" "$APP/Contents/Resources/$(basename "$LPROJ")"; done
-for STRINGS in "$APP"/Contents/Resources/*.lproj/*.strings; do plutil -lint -s "$STRINGS"; plutil -convert binary1 "$STRINGS"; done
 # AppIcon.icon carries the default and dark appearances; actool also writes the AppIcon.icns fallback.
 xcrun actool "$ROOT/Support/Assets.xcassets" "$ROOT/Support/AppIcon.icon" --app-icon AppIcon --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target 26.0 --accent-color AccentColor --output-format human-readable-text --output-partial-info-plist "$BUILD/AssetInfo.plist" > "$BUILD/assets.log" 2>&1 || { cat "$BUILD/assets.log"; exit 1; }
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/Licenses/GPL-2.0.txt"
@@ -51,11 +48,11 @@ cp "$ROOT/THIRD-PARTY-NOTICES.md" "$APP/Contents/Resources/Licenses/"
 cp "$SPARKLE_DIR/LICENSE" "$APP/Contents/Resources/Licenses/Sparkle-LICENSE.txt"
 
 # Embed Sparkle (symlinks preserved). Muxie is not sandboxed, so the XPC services are not needed.
-# Muxie's interface is in English and Simplified Chinese, so keep only Sparkle's strings for those.
+# Muxie's interface is English only, so keep only Sparkle's English strings.
 FW="$APP/Contents/Frameworks/Sparkle.framework"
 ditto "$SPARKLE_DIR/Sparkle.framework" "$FW"
 rm -rf "$FW/Versions/B/XPCServices" "$FW/XPCServices"
-find "$FW/Versions/B/Resources" -maxdepth 1 -name '*.lproj' ! -name 'en.lproj' ! -name 'Base.lproj' ! -name 'zh_CN.lproj' -exec rm -rf {} +
+find "$FW/Versions/B/Resources" -maxdepth 1 -name '*.lproj' ! -name 'en.lproj' ! -name 'Base.lproj' -exec rm -rf {} +
 
 if [[ "$SIGN_IDENTITY" == "-" ]]; then SIGN=(codesign --force --sign - --timestamp=none)
 else SIGN=(codesign --force --sign "$SIGN_IDENTITY" --timestamp --options runtime); fi

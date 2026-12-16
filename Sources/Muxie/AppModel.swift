@@ -86,15 +86,15 @@ import UniformTypeIdentifiers
     func openFiles(additional: Bool = false) {
         guard !importing else { return }
         let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = additional
-        panel.title = L10n.string(additional ? "Add Tracks" : "Open Video")
-        panel.prompt = L10n.string(additional ? "Add" : "Open")
+        panel.title = additional ? "Add Tracks" : "Open Video"
+        panel.prompt = additional ? "Add" : "Open"
         if let source = sources.first { panel.directoryURL = source.displayURL.deletingLastPathComponent() }
         panel.allowedContentTypes = (["iso"] + ["mkv", "mp4", "m4v", "mov", "avi", "wmv", "webm", "mka", "mks", "srt", "ass", "ssa", "vtt", "sup", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "wav", "ogg", "opus"]).compactMap { UTType(filenameExtension: $0) }
         panel.begin { [weak self] result in if result == .OK { Task { @MainActor in await self?.importFiles(panel.urls) } } }
     }
     func importFiles(_ urls: [URL]) async {
         guard !importing, !urls.isEmpty else { return }
-        guard let engine = Engine.executable else { fail(L10n.string("The bundled mkvmerge is missing. Reinstall Muxie.")); return }
+        guard let engine = Engine.executable else { fail("The bundled mkvmerge is missing. Reinstall Muxie."); return }
         importing = true; completed = nil; warning = nil
         var failures: [String] = []
         for url in urls {
@@ -103,10 +103,10 @@ import UniformTypeIdentifiers
             if sources.contains(where: { $0.displayURL.standardizedFileURL.resolvingSymlinksInPath() == canonical }) { continue }
             if url.pathExtension.lowercased() == "iso" {
                 if !isoMounts.isEmpty || sources.contains(where: { $0.originURL?.pathExtension.lowercased() == "iso" }) {
-                    failures.append(L10n.string("Only one disc image can be open at a time."))
+                    failures.append("Only one disc image can be open at a time.")
                     continue
                 }
-                if !sources.isEmpty { failures.append(L10n.string("Open the disc image before adding other files.")); continue }
+                if !sources.isEmpty { failures.append("Open the disc image before adding other files."); continue }
             }
             var openedMount: BluRayMount?
             var stagedWMV: URL?
@@ -147,9 +147,9 @@ import UniformTypeIdentifiers
                     return (probe, dvProfile, hvcC, SubtitleCharset.detect(fileURL: importURL))
                 }.value
                 let supported = probe.tracks.filter { $0.kind != nil }
-                guard !supported.isEmpty else { throw MuxError.message(L10n.format("%@ contains no supported tracks.", url.lastPathComponent)) }
+                guard !supported.isEmpty else { throw MuxError.message("\(url.lastPathComponent) contains no supported tracks.") }
                 let isPrimary = sources.isEmpty
-                if isPrimary && !supported.contains(where: { $0.kind == .video }) { throw MuxError.message(L10n.string("Open a video before adding audio or subtitles.")) }
+                if isPrimary && !supported.contains(where: { $0.kind == .video }) { throw MuxError.message("Open a video before adding audio or subtitles.") }
                 let sourceID = UUID()
                 let dvdPlan = openedMount?.dvd
                 let container = dvdPlan != nil ? "DVD-Video" : (originURL.map(WMVImport.isWMV) == true ? "Windows Media" : (probe.container.type ?? importURL.pathExtension.uppercased()))
@@ -273,16 +273,16 @@ import UniformTypeIdentifiers
         guard canExport, let source = sources.first else { return }
         if let hdrWarning = hdrCompressWarning() {
             let alert = NSAlert()
-            alert.messageText = L10n.string("HDR and Dolby Vision")
+            alert.messageText = "HDR and Dolby Vision"
             alert.informativeText = hdrWarning
-            alert.addButton(withTitle: L10n.string("Continue"))
-            alert.addButton(withTitle: L10n.string("Cancel"))
+            alert.addButton(withTitle: "Continue")
+            alert.addButton(withTitle: "Cancel")
             if alert.runModal() != .alertFirstButtonReturn { return }
         }
         ExportNotifications.requestAuthorizationIfNeeded()
         // Mux writes MKV (mkvmerge); MP4 and Compress write MP4, which Apple devices and browsers play natively.
         let fileExtension = exportMode.fileExtension
-        let panel = NSSavePanel(); panel.title = L10n.string(fileExtension == "mp4" ? "Export MP4" : "Export MKV"); panel.prompt = L10n.string("Export"); panel.canCreateDirectories = true
+        let panel = NSSavePanel(); panel.title = fileExtension == "mp4" ? "Export MP4" : "Export MKV"; panel.prompt = "Export"; panel.canCreateDirectories = true
         panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
         let baseName = source.displayURL.deletingPathExtension().lastPathComponent
         let sameExtension = source.displayURL.pathExtension.lowercased() == fileExtension

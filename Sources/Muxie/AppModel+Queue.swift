@@ -10,7 +10,7 @@ extension AppModel {
         guard queueJobs.isEmpty, let saved = QueuePersistence.load() else { return }
         queueJobs = saved.jobs.map { item in
             var job = item.job
-            if item.wasInterrupted { job.interruptedNote = L10n.string("Will restart from the beginning.") }
+            if item.wasInterrupted { job.interruptedNote = "Will restart from the beginning." }
             return job
         }
         queueHoldFlag = saved.hold
@@ -33,7 +33,7 @@ extension AppModel {
         let target = output.standardizedFileURL.resolvingSymlinksInPath()
         let taken = queueJobs.filter(\.isPending).map { $0.output.standardizedFileURL.resolvingSymlinksInPath() }
         if taken.contains(target) {
-            fail(L10n.string("Another queued export already uses this output path."))
+            fail("Another queued export already uses this output path.")
             return nil
         }
         let job = QueueJob.snapshot(sources: sources, tracks: tracks, mode: exportMode, output: output, quality: exportMode == .compress ? compressQuality : nil)
@@ -63,7 +63,7 @@ extension AppModel {
         if let paused = queueJobs.first(where: { $0.isPaused }) { resumeQueueJob(paused.id); return }
         guard activeQueueTasks == 0 else { return }
         let failedCount = queueJobs.filter { if case .failed = $0.state { return true }; return false }.count
-        if failedCount > 0 { fail(L10n.format("Queued exports failed: %lld. The export queue shows the details.", failedCount)) }
+        if failedCount > 0 { fail("Queued exports failed: \(failedCount). The export queue shows the details.") }
         if !queueJobs.contains(where: \.isPending) {
             let doneCount = queueJobs.filter { $0.state == .done }.count
             if doneCount > 0 || failedCount > 0 { ExportNotifications.notifyQueueSummary(done: doneCount, failed: failedCount) }
@@ -176,15 +176,15 @@ extension AppModel {
         }
         let plan = ExportPlan(sources: workingSources, tracks: planTracks)
         guard let engine = Engine.executable else {
-            self[job: jobID].state = .failed(L10n.string("The bundled mkvmerge is missing. Reinstall Muxie."))
+            self[job: jobID].state = .failed("The bundled mkvmerge is missing. Reinstall Muxie.")
             return
         }
         if mode == .compress, Engine.handbrakeExecutable == nil {
-            self[job: jobID].state = .failed(L10n.string("The bundled HandBrakeCLI is missing. Reinstall Muxie."))
+            self[job: jobID].state = .failed("The bundled HandBrakeCLI is missing. Reinstall Muxie.")
             return
         }
         if mode == .mp4, Engine.ffmpegExecutable == nil {
-            self[job: jobID].state = .failed(L10n.string("The bundled FFmpeg is missing. Reinstall Muxie."))
+            self[job: jobID].state = .failed("The bundled FFmpeg is missing. Reinstall Muxie.")
             return
         }
         // The encoder and quality chosen when the job was queued; the toolbar may have changed since.
@@ -206,10 +206,10 @@ extension AppModel {
                 }
                 switch mode {
                 case .compress:
-                    guard let handbrake else { throw MuxError.message(L10n.string("The bundled HandBrakeCLI is missing. Reinstall Muxie.")) }
+                    guard let handbrake else { throw MuxError.message("The bundled HandBrakeCLI is missing. Reinstall Muxie.") }
                     return try Engine.exportCompressed(plan: plan, output: output, mkvmerge: engine, handbrake: handbrake, job: running, encoder: encoder, quality: quality, progress: report)
                 case .mp4:
-                    guard let ffmpeg else { throw MuxError.message(L10n.string("The bundled FFmpeg is missing. Reinstall Muxie.")) }
+                    guard let ffmpeg else { throw MuxError.message("The bundled FFmpeg is missing. Reinstall Muxie.") }
                     return try Engine.exportMP4(plan: plan, output: output, mkvmerge: engine, ffmpeg: ffmpeg, job: running, progress: report)
                 case .mux:
                     return try Engine.export(plan: plan, output: output, engine: engine, job: running, progress: report)
@@ -233,7 +233,7 @@ extension AppModel {
         let fm = FileManager.default
         for source in job.sources {
             let path = (source.originURL ?? source.url).path
-            if !fm.fileExists(atPath: path) { return L10n.format("Source file is missing: %@", URL(fileURLWithPath: path).lastPathComponent) }
+            if !fm.fileExists(atPath: path) { return "Source file is missing: \(URL(fileURLWithPath: path).lastPathComponent)" }
         }
         return nil
     }
@@ -242,9 +242,9 @@ extension AppModel {
         sessionNotifications.insert(job.id)
         switch job.state {
         case .done:
-            ExportNotifications.notify(title: L10n.string("Export finished"), body: job.output.lastPathComponent, output: job.output)
+            ExportNotifications.notify(title: "Export finished", body: job.output.lastPathComponent, output: job.output)
         case .failed(let text):
-            ExportNotifications.notify(title: L10n.string("Export failed"), body: text.components(separatedBy: .newlines).first ?? job.output.lastPathComponent, output: nil)
+            ExportNotifications.notify(title: "Export failed", body: text.components(separatedBy: .newlines).first ?? job.output.lastPathComponent, output: nil)
         default: break
         }
     }
