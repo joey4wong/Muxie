@@ -37,7 +37,7 @@ enum Preferences {
         text.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "\u{FF0C}" || $0 == "\u{3001}" || $0.isWhitespace }).map(String.init)
     }
 
-    /// Two-letter language for one entry: an ISO 639 code (en, eng, chi, zh-Hans) or a common name or subtitle tag.
+    /// Two-letter language for one entry: an ISO 639 code (en, eng, chi, zh-Hans) or an English language name or a subtitle tag such as chs.
     static func language(for entry: String) -> String? {
         if let alias = aliases[entry.lowercased()] { return alias }
         guard let base = LanguageTag.base(entry), isoLanguages.contains(base) else { return nil }
@@ -47,11 +47,8 @@ enum Preferences {
     /// Names and release tags people type for subtitle languages.
     private static let aliases: [String: String] = [
         "chs": "zh", "cht": "zh", "sc": "zh", "tc": "zh", "gb": "zh", "big5": "zh", "chinese": "zh", "mandarin": "zh", "cantonese": "zh",
-        "中文": "zh", "简体": "zh", "繁体": "zh", "簡體": "zh", "繁體": "zh", "简中": "zh", "繁中": "zh", "粤语": "zh", "國語": "zh", "国语": "zh",
-        "english": "en", "英文": "en", "英语": "en", "eng": "en",
-        "japanese": "ja", "日文": "ja", "日语": "ja", "korean": "ko", "韩文": "ko", "韩语": "ko",
-        "french": "fr", "法语": "fr", "german": "de", "德语": "de", "spanish": "es", "西班牙语": "es", "russian": "ru", "俄语": "ru",
-        "italian": "it", "意大利语": "it", "portuguese": "pt", "葡萄牙语": "pt", "thai": "th", "泰语": "th", "arabic": "ar",
+        "english": "en", "japanese": "ja", "korean": "ko", "french": "fr", "german": "de", "spanish": "es", "russian": "ru",
+        "italian": "it", "portuguese": "pt", "thai": "th", "arabic": "ar",
     ]
 
     /// ISO 639-1 two-letter codes.

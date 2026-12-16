@@ -51,7 +51,7 @@ final class ProgressSeen: @unchecked Sendable {
         let mixed = [track(.video, "AVC"), track(.audio, "AAC"), track(.subtitles, "SubRip/SRT"), track(.audio, "AC-3")]
         c.check(mixed.filter(TrackFilter.audio.includes).count == 2 && mixed.filter(TrackFilter.all.includes).count == 4 && mixed.filter(TrackFilter.subtitles.includes).count == 1, "Track filters")
         c.check(Preferences.parseLanguages("en, zh-Hans; ja chi") == ["en", "zh", "ja"] && Preferences.parseLanguages("") == [], "Subtitle language setting parsing")
-        c.check(Preferences.parseLanguages("chs, English，中文、Japanese") == ["zh", "en", "ja"], "Subtitle language setting accepts common names and tags")
+        c.check(Preferences.parseLanguages("chs, English\u{FF0C}cht\u{3001}Japanese") == ["zh", "en", "ja"] && Preferences.unrecognizedLanguages("\u{4E2D}\u{6587}") == ["\u{4E2D}\u{6587}"], "Subtitle language setting accepts common names and tags")
         c.check(Preferences.parseLanguages("xx, en, foo") == ["en"] && Preferences.unrecognizedLanguages("xx, en, foo") == ["xx", "foo"] && Preferences.unrecognizedLanguages("en, zh") == [], "Unrecognized subtitle languages are skipped and listed")
         var tracks = [track(.video, "AVC", enabled: false), track(.audio, "AC-3", enabled: false), track(.audio, "TrueHD Atmos", enabled: false),
                       track(.subtitles, "SubRip/SRT", language: "en", enabled: false), track(.subtitles, "SubRip/SRT", language: "ja", enabled: false), track(.subtitles, "SubRip/SRT", language: "zh", enabled: false)]
