@@ -30,10 +30,10 @@ enum ExportNotifications {
 
     static func notifyQueueSummary(done: Int, failed: Int) {
         guard done > 0 || failed > 0 else { return }
-        let title = L10n.string(failed > 0 ? "Exports finished with errors" : "All exports finished")
+        let title = failed > 0 ? "Exports finished with errors" : "All exports finished"
         var parts: [String] = []
-        if done > 0 { parts.append(L10n.format("Completed: %lld", done)) }
-        if failed > 0 { parts.append(L10n.format("Failed: %lld", failed)) }
+        if done > 0 { parts.append("Completed: \(done)") }
+        if failed > 0 { parts.append("Failed: \(failed)") }
         notify(title: title, body: parts.joined(separator: ", "), output: nil)
     }
 }

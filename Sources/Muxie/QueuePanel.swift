@@ -52,8 +52,8 @@ struct QueueStripView: View {
     }
     private func rowSubtitle(_ job: QueueJob) -> String {
         if job.isRunning || job.isPaused { return job.statusSubtitle }
-        let status = job.state == .done && job.warning != nil ? L10n.format("%@ with warnings", job.statusTitle) : job.statusTitle
-        return job.mode.displayLabel + " · " + status
+        let status = job.state == .done && job.warning != nil ? "\(job.statusTitle) with warnings" : job.statusTitle
+        return job.mode.label + " · " + status
     }
     @ViewBuilder private func queueRow(_ job: QueueJob) -> some View {
         HStack(spacing: 10) {

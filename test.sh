@@ -58,7 +58,7 @@ xcrun swiftc -disable-sandbox -swift-version 5 -target arm64-apple-macosx26.0 \
   "$ROOT/Sources/Muxie/AppModel.swift" "$ROOT/Sources/Muxie/AppModel+Queue.swift" "$ROOT/Sources/Muxie/AppModel+Disc.swift" \
   "$ROOT/Sources/Muxie/AppModel+ReleaseName.swift" "$ROOT/Sources/Muxie/TrackAutoSelect.swift" "$ROOT/Sources/Muxie/SubtitleCharset.swift" \
   "$ROOT/Sources/Muxie/BluRayISO.swift" "$ROOT/Sources/Muxie/DVDVideo.swift" "$ROOT/Sources/Muxie/DVDExtract.swift" \
-  "$ROOT/Sources/Muxie/MP4Remux.swift" "$ROOT/Sources/Muxie/Tracks.swift" "$ROOT/Sources/Muxie/L10n.swift" "$ROOT/Sources/Muxie/Preferences.swift" "$ROOT/Sources/Muxie/ReleaseName.swift" \
+  "$ROOT/Sources/Muxie/MP4Remux.swift" "$ROOT/Sources/Muxie/Tracks.swift" "$ROOT/Sources/Muxie/Preferences.swift" "$ROOT/Sources/Muxie/ReleaseName.swift" \
   "$ROOT/Tests/Integration.swift" "$ROOT/Tests/DVDFixture.swift" \
   -framework UserNotifications -o "$T/integration"
 # The engine under test is the one bundled in the built app (build.sh first), so tests pass without MKVToolNix installed.

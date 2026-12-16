@@ -236,7 +236,7 @@ enum DVDExtract {
         sources.insert(contentsOf: inserted, at: index + 1)
         var result = ExportPlan(sources: sources, tracks: tracks)
         if index == 0 { result.chapterFile = output.chapters }
-        let note = skipped.isEmpty ? nil : L10n.format("No subtitle pictures were found in this title for %@, so it was left out.", skipped.joined(separator: ", "))
+        let note = skipped.isEmpty ? nil : "No subtitle pictures were found in this title for \(skipped.joined(separator: ", ")), so it was left out."
         return (result, folder, note)
     }
 }

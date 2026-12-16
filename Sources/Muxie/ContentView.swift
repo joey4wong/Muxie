@@ -222,7 +222,7 @@ struct ContentView: View {
     /// One glass capsule holding the available modes; a glass indicator slides between them.
     private var modeSwitch: some View {
         let selection = Binding(get: { model.exportMode }, set: { model.exportMode = $0 })
-        return GlassSegmented(options: model.availableModes, label: \.displayLabel, selection: selection, segmentWidth: 104)
+        return GlassSegmented(options: model.availableModes, label: \.label, selection: selection, segmentWidth: 104)
             .help("Mux: MKV, tracks copied. MP4: lossless remux to MP4. Compress: re-encode to a smaller HEVC MP4.")
     }
     private var emptyState: some View {
@@ -318,7 +318,7 @@ struct ContentView: View {
                     Text("Language").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                     Picker("Language", selection: model.binding(track.id, \.language)) {
                         let languages = [("und", "Unspecified"), ("en", "English"), ("zh", "Chinese"), ("zh-Hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)"), ("yue", "Cantonese"), ("ja", "Japanese"), ("ko", "Korean"), ("fr", "French"), ("de", "German"), ("es", "Spanish"), ("it", "Italian"), ("pt", "Portuguese"), ("ru", "Russian")]
-                        ForEach(languages, id: \.0) { item in Text(LocalizedStringKey(item.1)).tag(item.0) }
+                        ForEach(languages, id: \.0) { item in Text(item.1).tag(item.0) }
                         if !languages.contains(where: { $0.0 == track.language }) { Text(track.language).tag(track.language) }
                     }.labelsHidden().pickerStyle(.menu).controlSize(.regular).frame(maxWidth: .infinity, alignment: .leading)
                 }

@@ -4,7 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 # Foundation-only sources: everything except the SwiftUI/AppKit layer (app, views, model, notifications, updater).
-CORE=(Engine Compress MP4Remux Tracks L10n Preferences ReleaseName JobProgress TrackAutoSelect SubtitleCharset ExportSpace
+CORE=(Engine Compress MP4Remux Tracks Preferences ReleaseName JobProgress TrackAutoSelect SubtitleCharset ExportSpace
       ExportQueue BluRayISO DVDVideo DVDExtract TempFileRegistry WMVImport VideoHDR QueuePersistence WorkspaceLayout)
 FILES=()
 for name in "${CORE[@]}"; do FILES+=("$ROOT/Sources/Muxie/$name.swift"); done

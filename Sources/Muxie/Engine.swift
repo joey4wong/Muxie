@@ -261,19 +261,19 @@ enum Engine {
     static let executable: URL? = candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     static func identify(_ url: URL, engine: URL, job: RunningJob = RunningJob()) throws -> Probe {
         let result = try job.run(engine: engine, arguments: ["--ui-language", "en_US", "-J", url.path])
-        guard result.0 <= 1 else { throw MuxError.message(L10n.format("Cannot read %@:", url.lastPathComponent) + "\n" + String(decoding: result.1, as: UTF8.self)) }
+        guard result.0 <= 1 else { throw MuxError.message("Cannot read \(url.lastPathComponent):" + "\n" + String(decoding: result.1, as: UTF8.self)) }
         let probe = try JSONDecoder().decode(Probe.self, from: result.1)
-        guard probe.container.recognized && probe.container.supported else { throw MuxError.message(L10n.format("Unsupported file: %@", url.lastPathComponent)) }
+        guard probe.container.recognized && probe.container.supported else { throw MuxError.message("Unsupported file: \(url.lastPathComponent)") }
         return probe
     }
     /// Checks shared by every export: the output is new, is not one of the sources, and its disk has room.
     static func checkOutput(_ output: URL, mode: ExportMode, plan: ExportPlan, compressTarget: Int64? = nil) throws {
         let target = output.standardizedFileURL.resolvingSymlinksInPath()
         guard !plan.sources.contains(where: { $0.url.standardizedFileURL.resolvingSymlinksInPath() == target }) else {
-            throw MuxError.message(L10n.string("The output cannot be a source file. Choose a different name."))
+            throw MuxError.message("The output cannot be a source file. Choose a different name.")
         }
         guard !FileManager.default.fileExists(atPath: output.path) else {
-            throw MuxError.message(L10n.string("The output already exists. Choose a different name."))
+            throw MuxError.message("The output already exists. Choose a different name.")
         }
         try ExportSpace.verifySpace(mode: mode, plan: plan, destination: output.deletingLastPathComponent(), compressTarget: compressTarget)
     }
@@ -321,13 +321,13 @@ enum Engine {
         if job.cancelled { throw CancellationError() }
         let probe = try identify(staging, engine: engine, job: job)
         let expected = plan.orderedTracks
-        guard probe.tracks.count == expected.count else { throw MuxError.message(L10n.string("Output track count verification failed. No output was saved.")) }
+        guard probe.tracks.count == expected.count else { throw MuxError.message("Output track count verification failed. No output was saved.") }
         for (actual, wanted) in zip(probe.tracks, expected) {
             guard outputTrackMatches(actual, wanted) else {
-                throw MuxError.message(L10n.string("Output track verification failed. No output was saved."))
+                throw MuxError.message("Output track verification failed. No output was saved.")
             }
             guard LanguageTag.matches(wanted: wanted.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
-                throw MuxError.message(L10n.string("Output track language verification failed. No output was saved."))
+                throw MuxError.message("Output track language verification failed. No output was saved.")
             }
         }
         if job.cancelled { throw CancellationError() }
