@@ -57,6 +57,18 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         }
         try check(queuedWMV.queueJobs.first?.state == .done && fm.fileExists(atPath: wmvSnapshot.output.path), "Queued WMV Compress rebuilds its temporary MKV from the original after reset")
         try check(!TempFileRegistry.load().contains(where: { $0.path.contains(".muxie-wmv-") && fm.fileExists(atPath: $0.path) && $0.pid == ProcessInfo.processInfo.processIdentifier }), "Queued WMV staging is removed after export")
+        let cancelledWMVJob = QueueJob(id: UUID(), sources: wmvSnapshot.sources, tracks: wmvSnapshot.tracks, mode: .mux, output: run.appendingPathComponent("wmv-cancelled.mkv"), state: .queued, warning: nil)
+        let cancelledWMVQueue = AppModel(); cancelledWMVQueue.queueJobs = [cancelledWMVJob]
+        cancelledWMVQueue.scheduleNextQueueJob()
+        cancelledWMVQueue.cancelQueueJob(cancelledWMVJob.id)
+        for _ in 0..<100 where cancelledWMVQueue.queueJobs.first?.isPending == true {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try check(cancelledWMVQueue.queueJobs.first?.state == .cancelled && !fm.fileExists(atPath: cancelledWMVJob.output.path), "Cancelling queued WMV during preparation is not reported as failure")
+        var insufficientWMVSpace = false
+        do { try WMVImport.verifySpace(inputs: [wmv], outputDirectory: run, exportBytes: Int64.max / 2) }
+        catch { insufficientWMVSpace = error.localizedDescription.contains("temporary storage disk") }
+        try check(insufficientWMVSpace, "WMV staging checks shared-volume space before copying")
         let badWMV = run.appendingPathComponent("bad.wmv")
         try Data("not a video".utf8).write(to: badWMV)
         let recordsBeforeBadWMV = TempFileRegistry.load()

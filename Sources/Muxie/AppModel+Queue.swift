@@ -139,6 +139,16 @@ extension AppModel {
             return
         }
         do {
+            let originalWMV = workingSources.compactMap { source -> URL? in
+                guard let original = source.originURL, WMVImport.isWMV(original) else { return nil }
+                return original
+            }
+            if !originalWMV.isEmpty {
+                let preliminary = ExportPlan(sources: workingSources, tracks: planTracks)
+                let destination = output.deletingLastPathComponent()
+                try ExportSpace.verifySpace(mode: mode, plan: preliminary, destination: destination)
+                try WMVImport.verifySpace(inputs: originalWMV, outputDirectory: destination, exportBytes: ExportSpace.requiredBytes(mode: mode, plan: preliminary))
+            }
             try await ensureQueueISOMounted(jobID: jobID, sources: &workingSources)
             for index in workingSources.indices {
                 guard let original = workingSources[index].originURL, WMVImport.isWMV(original) else { continue }
@@ -147,6 +157,10 @@ extension AppModel {
                 try await Task.detached(priority: .userInitiated) { try WMVImport.remux(original, to: staging, job: running) }.value
                 workingSources[index].url = staging
             }
+        } catch is CancellationError {
+            self[job: jobID].state = .cancelled
+            progress = 0
+            return
         } catch {
             self[job: jobID].state = .failed(error.localizedDescription)
             progress = 0
