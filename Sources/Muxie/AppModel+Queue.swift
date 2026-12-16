@@ -145,6 +145,10 @@ extension AppModel {
             notifyQueueJob(self[job: jobID])
             return
         }
+        // The encoder and quality chosen when the job was queued; the toolbar may have changed since.
+        let encoder = self[job: jobID].encoder ?? CompressEncoder.current
+        let quality = self[job: jobID].quality ?? CompressQuality()
+        let compressTarget = mode == .compress && quality.mode == .targetSize ? quality.targetBytes : nil
         do {
             let originalWMV = workingSources.compactMap { source -> URL? in
                 guard let original = source.originURL, WMVImport.isWMV(original) else { return nil }
@@ -153,15 +157,24 @@ extension AppModel {
             if !originalWMV.isEmpty {
                 let preliminary = ExportPlan(sources: workingSources, tracks: planTracks)
                 let destination = output.deletingLastPathComponent()
-                try ExportSpace.verifySpace(mode: mode, plan: preliminary, destination: destination)
-                try WMVImport.verifySpace(inputs: originalWMV, outputDirectory: destination, exportBytes: ExportSpace.requiredBytes(mode: mode, plan: preliminary))
+                try ExportSpace.verifySpace(mode: mode, plan: preliminary, destination: destination, compressTarget: compressTarget)
+                try WMVImport.verifySpace(inputs: originalWMV, outputDirectory: destination, exportBytes: ExportSpace.requiredBytes(mode: mode, plan: preliminary, compressTarget: compressTarget))
             }
             try await ensureQueueISOMounted(jobID: jobID, sources: &workingSources)
-            for index in workingSources.indices {
-                guard let original = workingSources[index].originURL, WMVImport.isWMV(original) else { continue }
+            // Copying a WMV into MKV is the "Preparing" phase; with several WMV sources each takes an equal share.
+            let wmvIndices = workingSources.indices.filter { workingSources[$0].originURL.map(WMVImport.isWMV) == true }
+            for (step, index) in wmvIndices.enumerated() {
+                guard let original = workingSources[index].originURL else { continue }
                 let staging = try WMVImport.stagingURL()
                 stagedWMV.append(staging)
-                try await Task.detached(priority: .userInitiated) { try WMVImport.remux(original, to: staging, job: running) }.value
+                let count = Double(wmvIndices.count)
+                let report: @Sendable (JobProgress) -> Void = { update in
+                    var scaled = update
+                    scaled.value = (Double(step) + update.value) / count
+                    scaled.phase = .prepare
+                    Task { @MainActor in self.updateQueueProgress(jobID: jobID, update: scaled) }
+                }
+                try await Task.detached(priority: .userInitiated) { try WMVImport.remux(original, to: staging, job: running, progress: report) }.value
                 workingSources[index].url = staging
             }
         } catch is CancellationError {
@@ -187,12 +200,8 @@ extension AppModel {
             self[job: jobID].state = .failed(L10n.string("The bundled FFmpeg is missing. Reinstall Muxie."))
             return
         }
-        // The encoder and quality chosen when the job was queued; the toolbar may have changed since.
-        let encoder = self[job: jobID].encoder ?? CompressEncoder.current
-        let quality = self[job: jobID].quality ?? CompressQuality()
         do {
-            let target = mode == .compress && quality.mode == .targetSize ? quality.targetBytes : nil
-            try ExportSpace.verifySpace(mode: mode, plan: plan, destination: output.deletingLastPathComponent(), compressTarget: target)
+            try ExportSpace.verifySpace(mode: mode, plan: plan, destination: output.deletingLastPathComponent(), compressTarget: compressTarget)
         } catch {
             self[job: jobID].state = .failed(error.localizedDescription)
             return

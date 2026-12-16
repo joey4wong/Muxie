@@ -89,7 +89,7 @@ import UniformTypeIdentifiers
         panel.title = L10n.string(additional ? "Add Tracks" : "Open Video")
         panel.prompt = L10n.string(additional ? "Add" : "Open")
         if let source = sources.first { panel.directoryURL = source.displayURL.deletingLastPathComponent() }
-        panel.allowedContentTypes = (["iso"] + ["mkv", "mp4", "m4v", "mov", "avi", "wmv", "webm", "mka", "mks", "srt", "ass", "ssa", "vtt", "sup", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "wav", "ogg", "opus"]).compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = (["iso"] + ["mkv", "mp4", "m4v", "mov", "avi", "wmv", "asf", "webm", "mka", "mks", "srt", "ass", "ssa", "vtt", "sup", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "wav", "ogg", "opus"]).compactMap { UTType(filenameExtension: $0) }
         panel.begin { [weak self] result in if result == .OK { Task { @MainActor in await self?.importFiles(panel.urls) } } }
     }
     func importFiles(_ urls: [URL]) async {
@@ -125,7 +125,7 @@ import UniformTypeIdentifiers
                 } else if WMVImport.isWMV(canonical) {
                     let staging = try WMVImport.stagingURL()
                     stagedWMV = staging
-                    try await Task.detached(priority: .userInitiated) { try WMVImport.remux(canonical, to: staging) }.value
+                    try await Task.detached(priority: .userInitiated) { try WMVImport.remux(canonical, to: staging, probe: true) }.value
                     importURL = staging
                     originURL = canonical
                     sourceBytes = Int64((try? canonical.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
