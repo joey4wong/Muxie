@@ -195,7 +195,11 @@ extension Engine {
         }
         if let videoTrack = wanted.first(where: { $0.kind == .video }), let profile = videoTrack.dolbyVisionProfile,
            VideoHDR.dolbyVisionProfile(fileURL: output) == nil {
-            notes.append(L10n.format("The Dolby Vision (Profile %lld) configuration was not written to the MP4. Players show the HDR10 or SDR base layer.", profile))
+            if profile == 5 {
+                notes.append(L10n.string("Dolby Vision Profile 5 was not kept, so the colours in this file will be wrong. Use Mux for this video."))
+            } else {
+                notes.append(L10n.format("The Dolby Vision (Profile %lld) configuration was not written to the MP4. Players show the HDR10 or SDR base layer.", profile))
+            }
         }
         if wanted.contains(where: { $0.kind == .subtitles && !$0.codec.uppercased().contains("SUBRIP") && !$0.codec.uppercased().contains("SRT") && !$0.codec.uppercased().contains("TIMED TEXT") }) {
             notes.append(L10n.string("ASS and WebVTT subtitles were converted to MP4 timed text; their styling was not kept."))
