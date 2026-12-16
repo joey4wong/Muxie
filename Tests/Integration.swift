@@ -37,7 +37,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let wmvBytes = try Data(contentsOf: wmv)
         let wmvModel = AppModel()
         await wmvModel.importFiles([wmv])
-        try check(wmvModel.sources.count == 1 && wmvModel.sources[0].displayURL.standardizedFileURL.resolvingSymlinksInPath() == wmv.standardizedFileURL.resolvingSymlinksInPath() && wmvModel.sources[0].url.pathExtension == "mkv" && wmvModel.tracks.map(\.kind) == ["video", "audio"], "WMV import stream-copies into a readable temporary MKV: \(wmvModel.error ?? "no error")")
+        try check(wmvModel.sources.count == 1 && wmvModel.sources[0].displayURL.standardizedFileURL.resolvingSymlinksInPath() == wmv.standardizedFileURL.resolvingSymlinksInPath() && wmvModel.sources[0].url.pathExtension == "mkv" && wmvModel.tracks.map(\.kind) == [.video, .audio], "WMV import stream-copies into a readable temporary MKV: \(wmvModel.error ?? "no error")")
         let wmvStage = wmvModel.sources[0].url
         let wmvProbe = try Engine.identify(wmvStage, engine: engine)
         try check(wmvProbe.tracks.count == 2 && wmvModel.sources[0].container == "Windows Media", "WMV track selection and original display name retained")
