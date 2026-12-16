@@ -20,7 +20,8 @@
 /* Settings */
 "Release group tag" = "发布组标签";
 "None" = "无";
-"Added to the end of suggested file names, e.g. Title.2024.1080p.H.264.AAC.%@. Leave empty to omit it." = "添加在建议文件名的末尾，例如 Title.2024.1080p.H.264.AAC.%@。留空则不添加。";
+"Added to the end of the file name Compress suggests, e.g. Title.2024.1080p.BluRay.x265.10bit.AAC.%@.mp4. Leave empty to omit it." = "添加在“压缩”模式建议的文件名末尾，例如 Title.2024.1080p.BluRay.x265.10bit.AAC.%@.mp4。留空则不添加。";
+"Not recognized, so skipped: %@. Use language codes such as en, zh or ja." = "无法识别，已忽略：%@。请使用 en、zh、ja 这样的语言代码。";
 "Subtitle languages" = "字幕语言";
 "Subtitles checked automatically when a video is opened, in this order. Leave empty to check none." = "打开视频时按此顺序自动勾选的字幕语言。留空则不自动勾选。";
 "Appearance" = "外观";

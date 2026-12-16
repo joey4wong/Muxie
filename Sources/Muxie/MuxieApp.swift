@@ -97,17 +97,27 @@ struct SettingsView: View {
     @AppStorage(Preferences.releaseGroupKey) private var releaseGroup = Preferences.defaultReleaseGroup
     @AppStorage(Preferences.subtitleLanguagesKey) private var subtitleLanguages = Preferences.defaultSubtitleLanguages
     @AppStorage(Preferences.appearanceKey) private var appearance = Preferences.Appearance.dark.rawValue
+    /// The tag as file names will show it (spaces and unsafe characters removed), or a placeholder when it is empty.
+    private var exampleTag: String {
+        let tag = ReleaseName.clean(releaseGroup.filter { !$0.isWhitespace })
+        return tag.isEmpty ? "Tag" : tag
+    }
     var body: some View {
         Form {
             Section {
                 TextField("Release group tag", text: $releaseGroup, prompt: Text("None"))
-                Text("Added to the end of suggested file names, e.g. Title.2024.1080p.H.264.AAC.\(releaseGroup.isEmpty ? "Tag" : releaseGroup). Leave empty to omit it.")
+                Text("Added to the end of the file name Compress suggests, e.g. Title.2024.1080p.BluRay.x265.10bit.AAC.\(exampleTag).mp4. Leave empty to omit it.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Section {
                 TextField("Subtitle languages", text: $subtitleLanguages, prompt: Text("en, zh"))
                 Text("Subtitles checked automatically when a video is opened, in this order. Leave empty to check none.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
+                let unrecognized = Preferences.unrecognizedLanguages(subtitleLanguages)
+                if !unrecognized.isEmpty {
+                    Label("Not recognized, so skipped: \(unrecognized.joined(separator: ", ")). Use language codes such as en, zh or ja.", systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 11)).foregroundStyle(.orange)
+                }
             }
             Section {
                 Picker("Appearance", selection: $appearance) {

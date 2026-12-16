@@ -13,7 +13,7 @@ struct ReleaseName {
     var encoder: CompressEncoder
     var fromISO = false
     var fromDVD = false
-    /// Group tag, the last dot-separated part of the name; empty leaves it off.
+    /// Group tag, the last dot-separated part of the name (spaces removed); empty leaves it off.
     var group: String
 
     var fileName: String? {
@@ -27,7 +27,7 @@ struct ReleaseName {
         if let hdrTag { parts.append(hdrTag) }
         parts += [encoder == .hardware ? "HEVC" : "x265", "10bit"]
         if hasAudio { parts.append("AAC") }
-        let tag = Self.clean(group.trimmingCharacters(in: .whitespaces))
+        let tag = Self.clean(group.filter { !$0.isWhitespace })
         if !tag.isEmpty { parts.append(tag) }
         return parts.joined(separator: ".") + ".mp4"
     }
