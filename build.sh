@@ -164,7 +164,7 @@ if [[ -z "$FFMPEG_SRC_BIN" ]]; then
                 --enable-muxer=mp4 \
                 --enable-parser=h264,hevc,av1,aac,ac3,mpegaudio,flac \
                 --enable-decoder=h264,hevc,subrip,ass,ssa,webvtt,movtext \
-                --enable-encoder=mov_text \
+                --enable-encoder=movtext \
                 --enable-bsf=aac_adtstoasc,extract_extradata > "$FFMPEG_DIR/configure.log" 2>&1 \
                 || { tail -30 "$FFMPEG_DIR/configure.log" >&2; exit 1; }
             grep -q 'License: LGPL version 2.1 or later' "$FFMPEG_DIR/configure.log" || { echo 'FFmpeg is not configured as LGPL.' >&2; exit 1; }
@@ -178,6 +178,12 @@ if [[ -z "$FFMPEG_SRC_BIN" ]]; then
 fi
 [[ -x "$FFMPEG_SRC_BIN" ]] || { echo "ffmpeg not found: $FFMPEG_SRC_BIN" >&2; exit 1; }
 cp "$FFMPEG_SRC_BIN" "$BIN/ffmpeg"; chmod u+w "$BIN/ffmpeg"
+# Configure ignores misspelled component names, so check the parts MP4 export uses are really in the binary.
+FFMPEG_ENCODERS="$("$BIN/ffmpeg" -hide_banner -encoders 2>/dev/null)"
+FFMPEG_FORMATS="$("$BIN/ffmpeg" -hide_banner -formats 2>/dev/null)"
+grep -q ' mov_text ' <<<"$FFMPEG_ENCODERS" || { echo 'The bundled ffmpeg has no mov_text encoder.' >&2; exit 1; }
+grep -qE ' D +matroska' <<<"$FFMPEG_FORMATS" && grep -qE ' E +mp4 ' <<<"$FFMPEG_FORMATS" \
+    || { echo 'The bundled ffmpeg lacks the Matroska demuxer or MP4 muxer.' >&2; exit 1; }
 if otool -L "$BIN/ffmpeg" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/)'; then
     echo 'The bundled ffmpeg links a library outside macOS.' >&2; exit 1
 fi
