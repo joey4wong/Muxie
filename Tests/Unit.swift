@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (C) 2026 Yunyi Tang. See LICENSE.
+
+// Fast checks of Muxie's pure logic. Foundation only, so they also run on Linux (./unit-test.sh).
+// With MUXIE_BIN_DIR naming a folder with mkvmerge and ffmpeg, and FFMPEG set, they also run a real MP4 export.
+
+import Foundation
+
+final class Checks {
+    var passed = 0
+    var failed: [String] = []
+    func check(_ condition: @autoclosure () throws -> Bool, _ name: String) {
+        let ok = (try? condition()) ?? false
+        if ok { passed += 1; print("PASS: " + name) } else { failed.append(name); print("FAIL: " + name) }
+    }
+}
+
+final class ProgressSeen: @unchecked Sendable {
+    private let lock = NSLock(); private var value = false
+    func mark() { lock.lock(); value = true; lock.unlock() }
+    var seen: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+@main struct UnitTests {
+    static func main() throws {
+        let c = Checks()
+        languageAndTracks(c)
+        releaseNames(c)
+        progressParsing(c)
+        mp4Planning(c)
+        spaceAndLayout(c)
+        translations(c)
+        try mp4Export(c)
+        print("\n\(c.passed) checks passed, \(c.failed.count) failed.")
+        if !c.failed.isEmpty { print("Failed:\n" + c.failed.joined(separator: "\n")); exit(1) }
+    }
+
+    static func track(_ kind: TrackKind, _ codec: String, source: UUID = UUID(), id: Int = 0, name: String = "", language: String = "und", isDefault: Bool = false, enabled: Bool = true) -> MediaTrack {
+        MediaTrack(sourceID: source, trackID: id, kind: kind, codec: codec, name: name, language: language, isDefault: isDefault, isForced: false, enabled: enabled, detail: "")
+    }
+
+    static func languageAndTracks(_ c: Checks) {
+        c.check(LanguageTag.base("chi") == "zh" && LanguageTag.base("zh-Hans") == "zh" && LanguageTag.base("und") == nil && LanguageTag.base("eng") == "en", "Language tags reduce to two-letter base languages")
+        c.check(LanguageTag.matches(wanted: "zh-Hans", ietf: nil, legacy: "chi") && !LanguageTag.matches(wanted: "en", ietf: "ja", legacy: nil), "Language matching across IETF and ISO 639-2")
+        // Saved queues from earlier versions store the kind as a string; the enum must read them.
+        let old = #"{"sourceID":"7C1A7F43-1E7F-4C3B-9A51-8F0E5E2E9A10","trackID":1,"kind":"subtitles","codec":"SubRip/SRT","name":"","language":"en","isDefault":false,"isForced":false,"enabled":true,"detail":"","delayMs":0,"id":"0B7E9D7A-6E56-4C2E-8E0B-1B2A3C4D5E6F"}"#
+        let decoded = try? JSONDecoder().decode(MediaTrack.self, from: Data(old.utf8))
+        c.check(decoded?.kind == .subtitles, "Track kind decodes from the string form saved by earlier versions")
+        let reencoded = (try? JSONEncoder().encode(decoded!)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        c.check(reencoded.contains(#""kind":"subtitles""#), "Track kind is saved as the same string")
+        let mixed = [track(.video, "AVC"), track(.audio, "AAC"), track(.subtitles, "SubRip/SRT"), track(.audio, "AC-3")]
+        c.check(mixed.filter(TrackFilter.audio.includes).count == 2 && mixed.filter(TrackFilter.all.includes).count == 4 && mixed.filter(TrackFilter.subtitles.includes).count == 1, "Track filters")
+        c.check(Preferences.parseLanguages("en, zh-Hans; ja chi") == ["en", "zh", "ja"] && Preferences.parseLanguages("") == [], "Subtitle language setting parsing")
+        var tracks = [track(.video, "AVC", enabled: false), track(.audio, "AC-3", enabled: false), track(.audio, "TrueHD Atmos", enabled: false),
+                      track(.subtitles, "SubRip/SRT", language: "en", enabled: false), track(.subtitles, "SubRip/SRT", language: "ja", enabled: false), track(.subtitles, "SubRip/SRT", language: "zh", enabled: false)]
+        TrackAutoSelect.apply(&tracks, subtitleLanguages: ["ja"])
+        c.check(tracks[0].enabled && tracks[2].enabled && tracks[2].isDefault && !tracks[1].enabled, "Auto-select checks the video and the best audio")
+        c.check(!tracks[3].enabled && tracks[4].enabled && !tracks[5].enabled, "Auto-select checks subtitles only in the chosen languages")
+        c.check(TrackKind.allCases.map(\.rawValue) == ["video", "audio", "subtitles"] && TrackKind.audio.label == "Audio", "Track kind names")
+    }
+
+    static func releaseNames(_ c: Checks) {
+        var name = ReleaseName(baseName: "The.Film.1968.1080p.BluRay.x264", videoHeight: 1080, hdr: nil, hasAudio: true, encoder: .software, group: "Joey")
+        c.check(name.fileName == "The.Film.1968.1080p.BluRay.x265.10bit.AAC.Joey.mp4", "Release name: title, year, resolution, source, codec, group")
+        name.group = ""
+        c.check(name.fileName == "The.Film.1968.1080p.BluRay.x265.10bit.AAC.mp4", "Release name without a group tag")
+        name = ReleaseName(baseName: "Movie (2021) [WEB-DL]", videoHeight: 2160, hdr: .dolbyVision, hasAudio: false, encoder: .hardware, group: "A/B")
+        c.check(name.fileName == "Movie.2021.4K.WEB-DL.DV.HEVC.10bit.AB.mp4", "Release name: 4K, Dolby Vision, hardware, no audio, unsafe characters removed")
+        name = ReleaseName(baseName: "disc", videoHeight: 480, hdr: nil, hasAudio: true, encoder: .software, fromISO: true, fromDVD: true, group: "")
+        c.check(name.fileName == nil, "No release name without a year")
+        name.baseName = "Old Film 1950-compressed"
+        c.check(name.fileName == "Old.Film.1950.480p.DVD.x265.10bit.AAC.mp4", "Release name: DVD source and SD resolution")
+    }
+
+    static func progressParsing(_ c: Checks) {
+        var mkv = ProgressLineScanner(marker: "#GUI#progress ")
+        let first = mkv.feed(Data("#GUI#progress 10%\n#GUI#progress 2".utf8))
+        let second = mkv.feed(Data("5%\n".utf8))
+        c.check(first.flatMap(RunningJob.mkvmergeProgress) == 0.10 && second.flatMap(RunningJob.mkvmergeProgress) == 0.25, "mkvmerge progress lines are scanned as bytes, also when split")
+        c.check(RunningJob.mkvmergeProgress("#GUI#progress 150%") == 1 && RunningJob.mkvmergeProgress("Progress: 3%") == nil, "mkvmerge progress is clamped and other lines ignored")
+        var ff = ProgressLineScanner(marker: "out_time_us=")
+        let line = ff.feed(Data("frame=10\nout_time_us=2500000\nprogress=continue\n".utf8))
+        c.check(line.flatMap(MP4Remux.progressMicroseconds) == 2_500_000 && MP4Remux.progressMicroseconds("out_time_us=N/A") == nil, "FFmpeg progress lines")
+        var hb = HandBrakeProgressScanner()
+        c.check(hb.feed(Data("Encoding: task 1 of 1, 50.00 %\r".utf8)).flatMap { Engine.parseHandBrakeEncodingLine($0)?.percent } == 50, "HandBrake scanner still finds Encoding lines")
+    }
+
+    static func mp4Planning(_ c: Checks) {
+        c.check(MP4Remux.videoSupported(codec: "HEVC/H.265/MPEG-H") && MP4Remux.videoSupported(codec: "AVC/H.264/MPEG-4p10") && MP4Remux.videoSupported(codec: "AV1")
+                && !MP4Remux.videoSupported(codec: "VC-1") && !MP4Remux.videoSupported(codec: "MPEG-1/2") && !MP4Remux.videoSupported(codec: "VP9"), "MP4 video codecs: H.264, HEVC, AV1")
+        c.check(["AAC", "AC-3", "E-AC-3", "MP3", "ALAC", "FLAC"].allSatisfy(MP4Remux.audioSupported) && !["DTS", "DTS-HD Master Audio", "TrueHD Atmos", "PCM", "Opus", "Vorbis"].contains(where: MP4Remux.audioSupported), "MP4 audio codecs")
+        c.check(["SubRip/SRT", "SubStationAlpha", "WebVTT", "Timed Text"].allSatisfy(MP4Remux.subtitleSupported) && !["HDMV PGS", "VobSub", "DVBSUB"].contains(where: MP4Remux.subtitleSupported), "MP4 subtitle codecs: text only")
+        let main = UUID(), extra = UUID()
+        let source = MediaSource(id: main, url: URL(fileURLWithPath: "/m/film.mkv"), container: "Matroska", byteSize: 1_000)
+        let extraSource = MediaSource(id: extra, url: URL(fileURLWithPath: "/m/extra.mka"), container: "Matroska", byteSize: 500)
+        let tracks = [track(.video, "HEVC/H.265/MPEG-H", source: main, id: 0, name: "Main"),
+                      track(.audio, "TrueHD Atmos", source: main, id: 1, isDefault: true),
+                      track(.audio, "AC-3", source: main, id: 2, name: "Stereo"),
+                      track(.audio, "E-AC-3", source: main, id: 3, isDefault: true),
+                      track(.subtitles, "HDMV PGS", source: main, id: 4),
+                      track(.subtitles, "SubRip/SRT", source: extra, id: 0, name: "中文"),
+                      track(.audio, "AAC", source: main, id: 5, enabled: false)]
+        let plan = ExportPlan(sources: [source, extraSource], tracks: tracks)
+        c.check(plan.mp4Tracks.map(\.trackID) == [0, 3, 2, 0] && plan.mp4Tracks.last?.sourceID == extra, "MP4 tracks: video, default audio first, other audio, text subtitles")
+        c.check(plan.mp4LeftOut.map(\.codec) == ["TrueHD Atmos", "HDMV PGS"], "MP4 leaves out what it cannot carry (and unchecked tracks are not mentioned)")
+        c.check(Engine.mp4LeftOutNote(plan.mp4LeftOut)?.contains("TrueHD Atmos") == true && Engine.mp4LeftOutNote([]) == nil, "Left-out note names the tracks")
+        let staging = plan.stagingArguments(output: URL(fileURLWithPath: "/t/s.mkv"), wanted: plan.mp4Tracks, uncompressed: true)
+        c.check(staging.suffix(2) == ["--track-order", "0:0,0:3,0:2,1:0"] && staging.contains("--no-attachments") && staging.filter { $0 == "--compression" }.count == 4, "Staging remux keeps the MP4 order, without attachments or compression")
+        let args = MP4Remux.ffmpegArguments(input: URL(fileURLWithPath: "/t/s.mkv"), output: URL(fileURLWithPath: "/t/o.mp4"), tracks: plan.mp4Tracks)
+        func value(after flag: String) -> String? { args.firstIndex(of: flag).map { args[$0 + 1] } }
+        c.check(value(after: "-c") == "copy" && value(after: "-c:s") == "mov_text" && value(after: "-tag:v") == "hvc1" && value(after: "-movflags") == "+faststart", "FFmpeg copies streams, tags HEVC hvc1 and puts the index first")
+        c.check(value(after: "-disposition:1") == "default" && value(after: "-disposition:2") == "0" && args.contains("title=中文") && args.contains("handler_name=Stereo") && !args.contains("-map_metadata"), "FFmpeg sets names and default flags, keeps languages and chapters")
+        let avcArgs = MP4Remux.ffmpegArguments(input: URL(fileURLWithPath: "/a"), output: URL(fileURLWithPath: "/b"), tracks: [track(.video, "AVC/H.264/MPEG-4p10")])
+        c.check(!avcArgs.contains("-tag:v"), "H.264 keeps its avc1 tag")
+    }
+
+    /// Every translation keeps its key's format specifiers (a missing %@ or %lld crashes String(format:)).
+    static func translations(_ c: Checks) {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let file = root.appendingPathComponent("Support/zh-Hans.lproj/Localizable.strings")
+        guard let data = try? Data(contentsOf: file),
+              let table = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String] else {
+            c.check(false, "Chinese strings file parses"); return
+        }
+        func specifiers(_ text: String) -> [String] {
+            let regex = try! NSRegularExpression(pattern: #"%(?:\d\$)?(@|lld)"#)
+            let range = NSRange(text.startIndex..., in: text)
+            return regex.matches(in: text, range: range).map { (text as NSString).substring(with: $0.range(at: 1)) }.sorted()
+        }
+        let broken = table.filter { specifiers($0.key) != specifiers($0.value) }.map(\.key)
+        c.check(table.count > 150 && broken.isEmpty, "Chinese strings parse and keep format specifiers \(broken)")
+        c.check(table[ExportMode.mp4.label] != nil && TrackFilter.allCases.allSatisfy { table[$0.label] != nil }, "Mode and filter names are translated")
+    }
+
+    static func spaceAndLayout(_ c: Checks) {
+        let source = MediaSource(id: UUID(), url: URL(fileURLWithPath: "/m/a.mkv"), container: "Matroska", byteSize: 10_000_000)
+        let plan = ExportPlan(sources: [source], tracks: [track(.video, "AVC", source: source.id)])
+        c.check(ExportSpace.requiredBytes(mode: .mux, plan: plan) == 10_000_000 && ExportSpace.requiredBytes(mode: .mp4, plan: plan) == 20_000_000, "Space: Mux needs the input size, MP4 twice (staging and output)")
+        c.check(ExportSpace.requiredBytes(mode: .compress, plan: plan) == 17_000_000 && ExportSpace.requiredBytes(mode: .compress, plan: plan, compressTarget: 1_000_000) == 10_000_000 + 1_050_000 + 2_000_000, "Space: Compress uses the target size when one is set")
+        c.check(WorkspaceLayout.inspectorHeight(kind: .video) == 238 && WorkspaceLayout.inspectorHeight(kind: .audio) == 346 && WorkspaceLayout.inspectorHeight(kind: .subtitles) == 378, "Inspector heights unchanged")
+        c.check(ExportMode.allCases.map(\.fileExtension) == ["mkv", "mp4", "mp4"] && ExportMode.mp4.label == "MP4", "Export modes and file types")
+    }
+
+    /// A real MP4 export with mkvmerge and FFmpeg, when both are available.
+    static func mp4Export(_ c: Checks) throws {
+        guard let mkvmerge = Engine.executable, let ffmpeg = Engine.ffmpegExecutable, let generator = ProcessInfo.processInfo.environment["FFMPEG"] else {
+            print("SKIP: MP4 export (set MUXIE_BIN_DIR with mkvmerge and ffmpeg, and FFMPEG)")
+            return
+        }
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("muxie-unit-\(UUID().uuidString.prefix(8))")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        func run(_ tool: String, _ arguments: [String]) throws -> Data {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = arguments
+            let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+            try p.run(); let data = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return data
+        }
+        // HEVC with B-frames, AAC stereo, AC-3 5.1 and DTS (which MP4 cannot take), plus an SRT file.
+        let src = dir.appendingPathComponent("源 film.mkv")
+        _ = try run(generator, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24", "-f", "lavfi", "-i", "sine=frequency=440", "-f", "lavfi", "-i", "sine=frequency=660", "-f", "lavfi", "-i", "sine=frequency=880",
+                                "-t", "3", "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "libx265", "-x265-params", "bframes=4:log-level=error", "-pix_fmt", "yuv420p10le",
+                                "-c:a:0", "aac", "-c:a:1", "ac3", "-ac:a:1", "6", "-c:a:2", "dca", "-strict", "-2", "-metadata:s:a:1", "language=eng", src.path])
+        let srt = dir.appendingPathComponent("zh.srt")
+        try Data("1\n00:00:00,500 --> 00:00:02,000\n你好\n".utf8).write(to: srt)
+        let probe = try Engine.identify(src, engine: mkvmerge)
+        let srtProbe = try Engine.identify(srt, engine: mkvmerge)
+        let main = UUID(), sub = UUID()
+        var tracks = probe.tracks.compactMap { t in t.kind.map { MediaTrack(probed: t, kind: $0, sourceID: main, isPrimary: true, fileDVProfile: nil, mp4HEVCConfiguration: { nil }, subtitleCharset: nil) } }
+        tracks += srtProbe.tracks.compactMap { t in t.kind.map { MediaTrack(probed: t, kind: $0, sourceID: sub, isPrimary: false, fileDVProfile: nil, mp4HEVCConfiguration: { nil }, subtitleCharset: nil) } }
+        for i in tracks.indices {
+            tracks[i].enabled = true
+            if tracks[i].codec == "AC-3" { tracks[i].name = "Surround 5.1"; tracks[i].isDefault = true }
+            if tracks[i].codec == "AAC" { tracks[i].name = "Stereo"; tracks[i].isDefault = false; tracks[i].language = "ja" }
+            if tracks[i].kind == .subtitles { tracks[i].name = "简体中文"; tracks[i].language = "zh-Hans" }
+        }
+        let sources = [MediaSource(id: main, url: src, container: "Matroska", byteSize: 1), MediaSource(id: sub, url: srt, container: "SRT", byteSize: 1)]
+        let plan = ExportPlan(sources: sources, tracks: tracks)
+        let out = dir.appendingPathComponent("输出 film.mp4")
+        let witness = ProgressSeen()
+        let note = try Engine.exportMP4(plan: plan, output: out, mkvmerge: mkvmerge, ffmpeg: ffmpeg, job: RunningJob()) { _ in witness.mark() }
+        let result = try Engine.identify(out, engine: mkvmerge)
+        let kinds = result.tracks.compactMap(\.kind)
+        let audio = result.tracks.filter { $0.kind == .audio }
+        c.check(kinds == [.video, .audio, .audio, .subtitles] && audio.map(\.codec) == ["AC-3", "AAC"], "MP4 export: video, default AC-3 first, AAC, subtitle; DTS left out")
+        c.check(audio.map { $0.properties.language ?? "" } == ["eng", "jpn"] && result.tracks.last?.codec == "Timed Text", "MP4 export: languages kept, SRT as timed text")
+        c.check(note?.contains("DTS") == true && witness.seen, "MP4 export: a note names the DTS track, progress was reported")
+        let bytes = Engine.fileEnds(out)
+        let moov = bytes.range(of: Data("moov".utf8))?.lowerBound ?? .max, mdat = bytes.range(of: Data("mdat".utf8))?.lowerBound ?? 0
+        c.check(bytes.range(of: Data("hvc1".utf8)) != nil && moov < mdat, "MP4 export: hvc1 and index first")
+        func md5(_ url: URL, _ map: String, decode: Bool = false) throws -> String {
+            String(decoding: try run(generator, ["-nostdin", "-v", "error", "-i", url.path, "-map", map] + (decode ? [] : ["-c", "copy"]) + ["-f", "md5", "-"]), as: UTF8.self)
+        }
+        // Audio packets are compared as they are. mkvmerge adds the HEVC parameter sets to the first keyframe (as in
+        // Mux), so the video is compared frame by frame after decoding: every picture must be identical.
+        c.check(try md5(src, "0:a:1") == md5(out, "0:a:0") && md5(src, "0:a:0") == md5(out, "0:a:1"), "MP4 export: audio packets are bit-identical to the source")
+        c.check(try md5(src, "0:v:0", decode: true) == md5(out, "0:v:0", decode: true), "MP4 export: every video frame decodes identically to the source")
+        c.check(!(try fm.contentsOfDirectory(atPath: dir.path)).contains { $0.contains("partial") }, "MP4 export: no temporary files left")
+        do {
+            _ = try Engine.exportMP4(plan: plan, output: out, mkvmerge: mkvmerge, ffmpeg: ffmpeg, job: RunningJob()) { _ in }
+            c.check(false, "MP4 export refuses an existing output")
+        } catch { c.check(!(error is CancellationError), "MP4 export refuses an existing output") }
+        let cancelled = dir.appendingPathComponent("cancelled.mp4")
+        let job = RunningJob()
+        do {
+            _ = try Engine.exportMP4(plan: plan, output: cancelled, mkvmerge: mkvmerge, ffmpeg: ffmpeg, job: job) { _ in job.cancel() }
+            c.check(false, "MP4 export cancellation")
+        } catch is CancellationError {
+            let leftovers = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+            c.check(!fm.fileExists(atPath: cancelled.path) && !leftovers.contains { $0.contains("partial") }, "MP4 export cancellation leaves nothing behind")
+        }
+    }
+}

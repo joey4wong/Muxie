@@ -1,3 +1,18 @@
+# Verification: lossless MP4, Observation refactor, settings, zh-Hans (2026-12-16)
+
+Linux (Ubuntu 24.04, Swift 6.2.1, mkvmerge v82, system ffmpeg 6.1.1):
+- `./unit-test.sh`: 41 checks pass with the tools, 34 without (MP4 export skipped). Covers track kinds (and saved-queue
+  compatibility), filters, settings parsing, release names, progress scanners, MP4 track planning and FFmpeg arguments,
+  free-space estimates, layout, and the zh-Hans strings' format specifiers.
+- Real MP4 export through `Engine.exportMP4`: raw audio packets identical to the source, decoded video identical,
+  names, languages, default/forced flags and chapter titles kept, `moov` before `mdat`, cancellation and existing-output
+  refusal leave no partial file.
+- All non-UI sources type-check on Linux.
+
+Not yet verified at the time of writing (needs macOS CI or a Mac): the SwiftUI files after the Observation migration,
+the minimal FFmpeg 8.1.4 build in `build.sh`, the new MP4 integration checks in `test.sh`, the light appearance, the
+Chinese UI, the Help menu with its search field removed, and notarization (`NOTARY_PROFILE`), which is opt-in.
+
 # Verification: 2026-11-08
 
 Environment: Apple Silicon, macOS 27.3, Swift 6.4.2 / SDK 27.2, deployment target macOS 26.0.

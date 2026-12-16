@@ -5,44 +5,60 @@ import SwiftUI
 import AppKit
 
 @main struct MuxieApp: App {
-    @StateObject private var model = AppModel()
+    @State private var model = AppModel()
     @StateObject private var updater = UpdaterModel()
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @AppStorage(Preferences.appearanceKey) private var appearanceRaw = Preferences.Appearance.dark.rawValue
+    private var colorScheme: ColorScheme? {
+        switch Preferences.Appearance(rawValue: appearanceRaw) ?? .dark {
+        case .dark: return .dark
+        case .light: return .light
+        case .system: return nil
+        }
+    }
     var body: some Scene {
         Window("Muxie", id: "main") {
-            ContentView().environmentObject(model)
-                .preferredColorScheme(.dark)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-                .containerBackground(.clear, for: .window)
-                .frame(minWidth: model.sources.isEmpty && model.queueJobs.isEmpty ? 380 : 560, idealWidth: 760, minHeight: model.minimumContentHeight, idealHeight: 520)
-                .onAppear { delegate.bind(model) }
-                .onOpenURL { url in Task { await model.importFiles([url]) } }
-                .alert("Unable to Complete", isPresented: $model.showError) {
-                    Button("Copy Details") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(model.error ?? "", forType: .string) }
-                    Button("OK", role: .cancel) { }
-                } message: { Text(model.error ?? "Unknown error") }
-                .sheet(isPresented: $model.showAbout) { AboutView() }
+            mainWindow
         }
         .defaultSize(width: 760, height: 520)
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)
         .windowResizability(.contentMinSize)
-        .commands {
-            CommandGroup(replacing: .appInfo) {
-                Button("About Muxie") { model.showAbout = true }
-                Button("Check for Updates…") { updater.checkForUpdates() }
-                    .disabled(!updater.canCheck || model.busy || model.queueHasPendingExport)
-            }
-            CommandGroup(replacing: .help) {
-                Button("Contact Developer") { NSWorkspace.shared.open(URL(string: "https://github.com/joey4wong/Muxie")!) }
-            }
-            CommandGroup(replacing: .newItem) {
-                Button("New Project") { model.reset() }.keyboardShortcut("n").disabled(model.importing || model.sources.isEmpty)
-                Button("Open Video…") { model.openFiles() }.keyboardShortcut("o").disabled(model.importing || !model.sources.isEmpty)
-                Button("Add Tracks…") { model.openFiles(additional: true) }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model.importing || model.sources.isEmpty)
-                Divider()
-                Button("Export…") { model.exportPanel() }.keyboardShortcut("e").disabled(!model.canExport)
-            }
+        .commands { menuCommands }
+        Settings {
+            SettingsView().preferredColorScheme(colorScheme)
+        }
+    }
+    private var mainWindow: some View {
+        @Bindable var model = model
+        return ContentView().environment(model)
+            .preferredColorScheme(colorScheme)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .containerBackground(.clear, for: .window)
+            .frame(minWidth: model.sources.isEmpty && model.queueJobs.isEmpty ? 380 : 560, idealWidth: 760, minHeight: model.minimumContentHeight, idealHeight: 520)
+            .onAppear { delegate.bind(model) }
+            .onOpenURL { url in Task { await model.importFiles([url]) } }
+            .alert("Unable to Complete", isPresented: $model.showError) {
+                Button("Copy Details") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(model.error ?? "", forType: .string) }
+                Button("OK", role: .cancel) { }
+            } message: { Text(model.error ?? "Unknown error") }
+            .sheet(isPresented: $model.showAbout) { AboutView() }
+    }
+    @CommandsBuilder private var menuCommands: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Muxie") { model.showAbout = true }
+            Button("Check for Updates…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheck || model.busy || model.queueHasPendingExport)
+        }
+        CommandGroup(replacing: .help) {
+            Button("Contact Developer") { NSWorkspace.shared.open(URL(string: "https://github.com/joey4wong/Muxie")!) }
+        }
+        CommandGroup(replacing: .newItem) {
+            Button("New Project") { model.reset() }.keyboardShortcut("n").disabled(model.importing || model.sources.isEmpty)
+            Button("Open Video…") { model.openFiles() }.keyboardShortcut("o").disabled(model.importing || !model.sources.isEmpty)
+            Button("Add Tracks…") { model.openFiles(additional: true) }.keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model.importing || model.sources.isEmpty)
+            Divider()
+            Button("Export…") { model.exportPanel() }.keyboardShortcut("e").disabled(!model.canExport)
         }
     }
 }
@@ -53,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BluRayISO.recoverStaleMounts()
         Task.detached(priority: .utility) { TempFileRegistry.cleanupStale() }
         Task { @MainActor in
-            if let menu = NSApp.mainMenu, let item = menu.items.first(where: { $0.submenu === NSApp.helpMenu }) { menu.removeItem(item) }
+            // Keep the Help menu (it holds Contact Developer) but drop the system search field AppKit adds to it.
             NSApp.helpMenu = nil
             model?.recoverStaleISOMounts()
             model?.restorePersistedQueue()
@@ -62,12 +78,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if ExportActivity.shared.active {
-            let alert = NSAlert(); alert.messageText = "Exports in progress"; alert.informativeText = "Quit and cancel all queued exports?"; alert.addButton(withTitle: "Continue Exports"); alert.addButton(withTitle: "Cancel and Quit")
+            let alert = NSAlert()
+            alert.messageText = L10n.string("Exports in progress")
+            alert.informativeText = L10n.string("Quit and cancel all queued exports?")
+            alert.addButton(withTitle: L10n.string("Continue Exports"))
+            alert.addButton(withTitle: L10n.string("Cancel and Quit"))
             if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
             ExportActivity.shared.cancel?(); ExportActivity.shared.terminating = true
             return .terminateLater
         }
         BluRayISO.recoverStaleMounts()
         return .terminateNow
+    }
+}
+
+/// Muxie > Settings…: naming, automatic subtitle choice and appearance.
+struct SettingsView: View {
+    @AppStorage(Preferences.releaseGroupKey) private var releaseGroup = Preferences.defaultReleaseGroup
+    @AppStorage(Preferences.subtitleLanguagesKey) private var subtitleLanguages = Preferences.defaultSubtitleLanguages
+    @AppStorage(Preferences.appearanceKey) private var appearance = Preferences.Appearance.dark.rawValue
+    var body: some View {
+        Form {
+            Section {
+                TextField("Release group tag", text: $releaseGroup, prompt: Text("None"))
+                Text("Added to the end of suggested file names, e.g. Title.2024.1080p.H.264.AAC.\(releaseGroup.isEmpty ? "Tag" : releaseGroup). Leave empty to omit it.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Section {
+                TextField("Subtitle languages", text: $subtitleLanguages, prompt: Text("en, zh"))
+                Text("Subtitles checked automatically when a video is opened, in this order. Leave empty to check none.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(Preferences.Appearance.allCases) { option in Text(option.label).tag(option.rawValue) }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

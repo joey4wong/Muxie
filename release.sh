@@ -4,6 +4,7 @@
 # Output: dist/release/Muxie-<version>.zip and dist/release/appcast.xml
 # Upload both to a GitHub release tagged v<version>. Bump CFBundleShortVersionString and
 # CFBundleVersion (a larger integer) in Support/Info.plist first.
+# Optional: SIGN_IDENTITY="Developer ID Application: ..." and NOTARY_PROFILE=<notarytool profile> to notarize.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 REPO="${REPO:-joey4wong/Muxie}"
@@ -16,6 +17,17 @@ mkdir -p "$OUT"
 OUT_DIR="$OUT" "$ROOT/build.sh"
 SIGN_UPDATE="$(ls -d "$ROOT"/.build/Sparkle-*/bin/sign_update | tail -1)"
 ZIP="$OUT/Muxie-$VERSION.zip"
+# Optional notarization: needs a Developer ID build (SIGN_IDENTITY) and a notarytool profile saved with
+#   xcrun notarytool store-credentials <profile> --apple-id ... --team-id ...
+# Unset NOTARY_PROFILE keeps the ad-hoc / unnotarized release as before.
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+  [[ "${SIGN_IDENTITY:--}" != "-" ]] || { echo "NOTARY_PROFILE needs a Developer ID SIGN_IDENTITY." >&2; exit 1; }
+  ditto -c -k --sequesterRsrc --keepParent "$OUT/Muxie.app" "$OUT/notarize.zip"
+  xcrun notarytool submit "$OUT/notarize.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  rm -f "$OUT/notarize.zip"
+  xcrun stapler staple "$OUT/Muxie.app"
+  xcrun stapler validate "$OUT/Muxie.app"
+fi
 ditto -c -k --sequesterRsrc --keepParent "$OUT/Muxie.app" "$ZIP"
 # CI passes the private key as a file (SPARKLE_ED_KEY_FILE); locally sign_update reads the login Keychain.
 if [[ -n "${SPARKLE_ED_KEY_FILE:-}" ]]; then

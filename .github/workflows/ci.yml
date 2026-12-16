@@ -17,6 +17,7 @@ jobs:
             .build/Sparkle-*
             .build/MKVToolNix-*
             .build/HandBrake*
+            .build/FFmpeg-*
           key: deps-${{ hashFiles('build.sh') }}
       - name: Install ffmpeg
         run: brew install ffmpeg
@@ -24,3 +25,22 @@ jobs:
         run: ./build.sh
       - name: Test
         run: ./test.sh
+
+  # The pure-logic checks need no Mac: they also run on Linux, where cloud agents work.
+  unit-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mkvmerge, ffmpeg and an en_US.UTF-8 locale
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mkvtoolnix ffmpeg locales
+          sudo locale-gen en_US.UTF-8
+      - name: Unit tests (with a real MP4 export)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$(command -v mkvmerge)" "$RUNNER_TEMP/bin/mkvmerge"
+          ln -s "$(command -v ffmpeg)" "$RUNNER_TEMP/bin/ffmpeg"
+          swift --version
+          MUXIE_BIN_DIR="$RUNNER_TEMP/bin" FFMPEG="$(command -v ffmpeg)" ./unit-test.sh

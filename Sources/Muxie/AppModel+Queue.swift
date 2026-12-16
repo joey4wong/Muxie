@@ -10,7 +10,7 @@ extension AppModel {
         guard queueJobs.isEmpty, let saved = QueuePersistence.load() else { return }
         queueJobs = saved.jobs.map { item in
             var job = item.job
-            if item.wasInterrupted { job.interruptedNote = "Will restart from the beginning." }
+            if item.wasInterrupted { job.interruptedNote = L10n.string("Will restart from the beginning.") }
             return job
         }
         queueHoldFlag = saved.hold
@@ -23,18 +23,25 @@ extension AppModel {
         schedulePersistedSave()
         scheduleNextQueueJob()
     }
+    /// Queues the open project for export and starts a new project.
     func enqueueExport(to output: URL) {
+        guard addQueueJob(to: output) != nil else { return }
+        reset()
+    }
+    /// Adds a snapshot of the open project to the queue (later edits do not change it) and starts it when it is its turn.
+    @discardableResult func addQueueJob(to output: URL) -> UUID? {
         let target = output.standardizedFileURL.resolvingSymlinksInPath()
         let taken = queueJobs.filter(\.isPending).map { $0.output.standardizedFileURL.resolvingSymlinksInPath() }
         if taken.contains(target) {
-            fail("Another queued export already uses this output path.")
-            return
+            fail(L10n.string("Another queued export already uses this output path."))
+            return nil
         }
-        queueJobs.append(QueueJob.snapshot(sources: sources, tracks: tracks, mode: exportMode, output: output, quality: exportMode == .compress ? compressQuality : nil))
+        let job = QueueJob.snapshot(sources: sources, tracks: tracks, mode: exportMode, output: output, quality: exportMode == .compress ? compressQuality : nil)
+        queueJobs.append(job)
         ExportNotifications.requestAuthorizationIfNeeded()
         schedulePersistedSave()
-        reset()
         scheduleNextQueueJob()
+        return job.id
     }
     func schedulePersistedSave() {
         persistQueueTask?.cancel()
@@ -56,7 +63,7 @@ extension AppModel {
         if let paused = queueJobs.first(where: { $0.isPaused }) { resumeQueueJob(paused.id); return }
         guard activeQueueTasks == 0 else { return }
         let failedCount = queueJobs.filter { if case .failed = $0.state { return true }; return false }.count
-        if failedCount > 0 { fail(failedCount == 1 ? "1 queued export failed. Open the export queue for details." : "\(failedCount) queued exports failed. Open the export queue for details.") }
+        if failedCount > 0 { fail(L10n.format("Queued exports failed: %lld. The export queue shows the details.", failedCount)) }
         if !queueJobs.contains(where: \.isPending) {
             let doneCount = queueJobs.filter { $0.state == .done }.count
             if doneCount > 0 || failedCount > 0 { ExportNotifications.notifyQueueSummary(done: doneCount, failed: failedCount) }
@@ -145,32 +152,43 @@ extension AppModel {
         }
         let plan = ExportPlan(sources: workingSources, tracks: planTracks)
         guard let engine = Engine.executable else {
-            self[job: jobID].state = .failed("The bundled mkvmerge is missing. Reinstall Muxie.")
+            self[job: jobID].state = .failed(L10n.string("The bundled mkvmerge is missing. Reinstall Muxie."))
             return
         }
         if mode == .compress, Engine.handbrakeExecutable == nil {
-            self[job: jobID].state = .failed("The bundled HandBrakeCLI is missing. Reinstall Muxie.")
+            self[job: jobID].state = .failed(L10n.string("The bundled HandBrakeCLI is missing. Reinstall Muxie."))
             return
         }
+        if mode == .mp4, Engine.ffmpegExecutable == nil {
+            self[job: jobID].state = .failed(L10n.string("The bundled FFmpeg is missing. Reinstall Muxie."))
+            return
+        }
+        // The encoder and quality chosen when the job was queued; the toolbar may have changed since.
+        let encoder = self[job: jobID].encoder ?? CompressEncoder.current
+        let quality = self[job: jobID].quality ?? CompressQuality()
         do {
-            try ExportSpace.verifySpace(mode: mode, plan: plan, destination: output.deletingLastPathComponent())
+            let target = mode == .compress && quality.mode == .targetSize ? quality.targetBytes : nil
+            try ExportSpace.verifySpace(mode: mode, plan: plan, destination: output.deletingLastPathComponent(), compressTarget: target)
         } catch {
             self[job: jobID].state = .failed(error.localizedDescription)
             return
         }
         do {
             let handbrake = Engine.handbrakeExecutable
-            // The encoder and quality chosen when the job was queued; the toolbar may have changed since.
-            let encoder = self[job: jobID].encoder ?? CompressEncoder.current
-            let quality = self[job: jobID].quality ?? CompressQuality()
+            let ffmpeg = Engine.ffmpegExecutable
             let warnings = try await Task.detached(priority: .userInitiated) { [running] in
-                if mode == .compress, let handbrake {
-                    return try Engine.exportCompressed(plan: plan, output: output, mkvmerge: engine, handbrake: handbrake, job: running, encoder: encoder, quality: quality) { update in
-                        Task { @MainActor in self.updateQueueProgress(jobID: jobID, update: update) }
-                    }
-                }
-                return try Engine.export(plan: plan, output: output, engine: engine, job: running) { update in
+                let report: @Sendable (JobProgress) -> Void = { update in
                     Task { @MainActor in self.updateQueueProgress(jobID: jobID, update: update) }
+                }
+                switch mode {
+                case .compress:
+                    guard let handbrake else { throw MuxError.message(L10n.string("The bundled HandBrakeCLI is missing. Reinstall Muxie.")) }
+                    return try Engine.exportCompressed(plan: plan, output: output, mkvmerge: engine, handbrake: handbrake, job: running, encoder: encoder, quality: quality, progress: report)
+                case .mp4:
+                    guard let ffmpeg else { throw MuxError.message(L10n.string("The bundled FFmpeg is missing. Reinstall Muxie.")) }
+                    return try Engine.exportMP4(plan: plan, output: output, mkvmerge: engine, ffmpeg: ffmpeg, job: running, progress: report)
+                case .mux:
+                    return try Engine.export(plan: plan, output: output, engine: engine, job: running, progress: report)
                 }
             }.value
             self[job: jobID].warning = warnings
@@ -191,7 +209,7 @@ extension AppModel {
         let fm = FileManager.default
         for source in job.sources {
             let path = (source.originURL ?? source.url).path
-            if !fm.fileExists(atPath: path) { return "Source file is missing: \(URL(fileURLWithPath: path).lastPathComponent)" }
+            if !fm.fileExists(atPath: path) { return L10n.format("Source file is missing: %@", URL(fileURLWithPath: path).lastPathComponent) }
         }
         return nil
     }
@@ -200,9 +218,9 @@ extension AppModel {
         sessionNotifications.insert(job.id)
         switch job.state {
         case .done:
-            ExportNotifications.notify(title: "Export finished", body: job.output.lastPathComponent, output: job.output)
+            ExportNotifications.notify(title: L10n.string("Export finished"), body: job.output.lastPathComponent, output: job.output)
         case .failed(let text):
-            ExportNotifications.notify(title: "Export failed", body: text.components(separatedBy: .newlines).first ?? job.output.lastPathComponent, output: nil)
+            ExportNotifications.notify(title: L10n.string("Export failed"), body: text.components(separatedBy: .newlines).first ?? job.output.lastPathComponent, output: nil)
         default: break
         }
     }
@@ -254,6 +272,12 @@ extension AppModel {
         guard let job = queueJobs.first(where: { $0.id == id }), case .failed(let text) = job.state else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+    /// Waits until the job has finished (done, failed or cancelled) and its task has ended.
+    func waitForQueueJob(_ id: UUID) async {
+        while queueJobs.contains(where: { $0.id == id && $0.isPending }) || activeQueueTasks > 0 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
     }
     func waitForQueueIdle() async {
         while queueHasPendingExport || activeQueueTasks > 0 {

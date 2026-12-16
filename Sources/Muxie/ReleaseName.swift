@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (C) 2026 Yunyi Tang. See LICENSE.
+
+import Foundation
+
+/// Release-style name for a compressed film, e.g. Title.Year.1080p.BluRay.x265.10bit.AAC.Group.mp4
+/// (4K in place of 1080p for UHD). Nil when no year can be found in the source file name.
+struct ReleaseName {
+    var baseName: String
+    var videoHeight: Int
+    var hdr: HDRBadge?
+    var hasAudio: Bool
+    var encoder: CompressEncoder
+    var fromISO = false
+    var fromDVD = false
+    /// Group tag, the last dot-separated part of the name; empty leaves it off.
+    var group: String
+
+    var fileName: String? {
+        let cleaned = baseName.replacingOccurrences(of: "-compressed", with: "").replacingOccurrences(of: "-muxie", with: "")
+        let words = cleaned.split(whereSeparator: { " ._()[]".contains($0) }).map(String.init)
+        guard let yearIndex = words.lastIndex(where: Self.isYear), yearIndex > 0 else { return nil }
+        let title = words[..<yearIndex].map(Self.clean).filter { !$0.isEmpty }.joined(separator: ".")
+        guard !title.isEmpty else { return nil }
+        var parts = [title, words[yearIndex], resolution]
+        if let sourceTag { parts.append(sourceTag) }
+        if let hdrTag { parts.append(hdrTag) }
+        parts += [encoder == .hardware ? "HEVC" : "x265", "10bit"]
+        if hasAudio { parts.append("AAC") }
+        let tag = Self.clean(group.trimmingCharacters(in: .whitespaces))
+        if !tag.isEmpty { parts.append(tag) }
+        return parts.joined(separator: ".") + ".mp4"
+    }
+
+    static func isYear(_ word: String) -> Bool {
+        word.count == 4 && word.allSatisfy(\.isNumber) && (word.hasPrefix("19") || word.hasPrefix("20"))
+    }
+    private static let unsafe = CharacterSet(charactersIn: "/:\\*?\"<>|,'\u{2019}!")
+    static func clean(_ word: String) -> String { String(word.unicodeScalars.filter { !unsafe.contains($0) }) }
+
+    var resolution: String { videoHeight > 1080 ? "4K" : videoHeight <= 576 ? "\(videoHeight)p" : "1080p" }
+
+    var hdrTag: String? {
+        switch hdr {
+        case .dolbyVision: return "DV"
+        case .hdr10Plus, .hdr10: return "HDR"
+        case .hlg: return "HLG"
+        case nil: return nil
+        }
+    }
+
+    var sourceTag: String? {
+        if fromISO { return fromDVD ? "DVD" : "BluRay" }
+        let upper = baseName.uppercased()
+        if upper.contains("WEB-DL") || upper.contains("WEBDL") { return "WEB-DL" }
+        if upper.contains("WEBRIP") { return "WEBRip" }
+        if upper.contains("HDTV") { return "HDTV" }
+        if upper.contains("BLURAY") || upper.contains("BLU-RAY") { return "BluRay" }
+        return nil
+    }
+}

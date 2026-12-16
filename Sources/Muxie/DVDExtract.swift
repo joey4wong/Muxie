@@ -80,7 +80,7 @@ enum DVDExtract {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let reader = try DVDImageReader(url: URL(fileURLWithPath: plan.isoPath))
         let vobURL = folder.appendingPathComponent("title.vob")
-        fm.createFile(atPath: vobURL.path, contents: nil)
+        _ = fm.createFile(atPath: vobURL.path, contents: nil)
         let vob = try FileHandle(forWritingTo: vobURL)
         defer { try? vob.close() }
         let wanted = limitBytes == nil ? subtitleIDs : []
@@ -201,7 +201,7 @@ enum DVDExtract {
         let source = plan.sources[index]
         let folder = temporaryFolder(destination: destination, base: base)
         TempFileRegistry.register(folder)
-        let subtitleTracks = plan.tracks.filter { $0.sourceID == source.id && $0.kind == "subtitles" && $0.enabled }
+        let subtitleTracks = plan.tracks.filter { $0.sourceID == source.id && $0.kind == .subtitles && $0.enabled }
         let wanted = Set(subtitleTracks.compactMap { DVDTitlePlan.subStreamID(subtitleTrackID: $0.trackID) })
         let output: Output
         do {
@@ -218,7 +218,7 @@ enum DVDExtract {
         replaced.dvd = nil
         replaced.byteSize = dvd.bytes
         sources[index] = replaced
-        var tracks = plan.tracks.filter { !($0.sourceID == source.id && $0.kind == "subtitles") }
+        var tracks = plan.tracks.filter { !($0.sourceID == source.id && $0.kind == .subtitles) }
         var inserted: [MediaSource] = []
         var skipped: [String] = []
         for track in subtitleTracks {
@@ -236,7 +236,7 @@ enum DVDExtract {
         sources.insert(contentsOf: inserted, at: index + 1)
         var result = ExportPlan(sources: sources, tracks: tracks)
         if index == 0 { result.chapterFile = output.chapters }
-        let note = skipped.isEmpty ? nil : "No subtitle pictures were found in this title for " + skipped.joined(separator: ", ") + ", so it was left out."
+        let note = skipped.isEmpty ? nil : L10n.format("No subtitle pictures were found in this title for %@, so it was left out.", skipped.joined(separator: ", "))
         return (result, folder, note)
     }
 }
