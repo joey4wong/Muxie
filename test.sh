@@ -17,7 +17,7 @@ fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/muxie-tests.XXXXXX")"
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata:s:a:0 language=eng "$T/测试影片 sample.mp4"
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'sine=frequency=660:sample_rate=48000' -t 8 -c:a aac "$T/国语音轨.m4a"
-"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=44100' -t 2 -c:v wmv2 -c:a wmav2 "$T/Windows Media sample.wmv"
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=44100' -t 15 -c:v wmv2 -c:a wmav2 "$T/Windows Media sample.wmv"
 printf '1\n00:00:00,500 --> 00:00:03,500\n你好，Muxie。\n' > "$T/简体中文.srt"
 printf '1\n00:00:00,500 --> 00:00:03,500\nHello, Muxie.\n' > "$T/English.srt"
 # Letterboxed 1080p: an 800-pixel-high picture with black bars (HandBrake would crop to 1920x800 by default).
