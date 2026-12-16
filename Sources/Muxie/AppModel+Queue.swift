@@ -123,6 +123,8 @@ extension AppModel {
     private func runQueueJob(_ jobID: UUID, running: RunningJob) async {
         progress = 0
         var workingSources = self[job: jobID].sources
+        var stagedWMV: [URL] = []
+        defer { for url in stagedWMV { WMVImport.remove(url) } }
         let mode = self[job: jobID].mode
         let output = self[job: jobID].output
         let planTracks = self[job: jobID].tracks
@@ -138,6 +140,13 @@ extension AppModel {
         }
         do {
             try await ensureQueueISOMounted(jobID: jobID, sources: &workingSources)
+            for index in workingSources.indices {
+                guard let original = workingSources[index].originURL, WMVImport.isWMV(original) else { continue }
+                let staging = try WMVImport.stagingURL()
+                stagedWMV.append(staging)
+                try await Task.detached(priority: .userInitiated) { try WMVImport.remux(original, to: staging, job: running) }.value
+                workingSources[index].url = staging
+            }
         } catch {
             self[job: jobID].state = .failed(error.localizedDescription)
             progress = 0

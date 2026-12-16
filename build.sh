@@ -136,6 +136,44 @@ for f in "$LIBS"/*.dylib; do [[ -e "$f" ]] && "${SIGN[@]}" "$f"; done
 "${SIGN[@]}" "$BIN/HandBrakeCLI"
 "$BIN/HandBrakeCLI" --version | head -1
 
+# A small, statically linked FFmpeg CLI only demuxes ASF/WMV and stream-copies tracks into MKV.
+# Build from checksum-pinned official source, not a local Homebrew installation or an unverified binary.
+FFMPEG_VERSION=8.0.1
+FFMPEG_SHA256=05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41
+FFMPEG_ARCHIVE="$ROOT/.build/ffmpeg-$FFMPEG_VERSION.tar.xz"
+FFMPEG_SRC="${FFMPEG_BIN:-}"
+if [[ -z "$FFMPEG_SRC" ]]; then
+    FFMPEG_SRC="$ROOT/.build/ffmpeg-$FFMPEG_VERSION-static/bin/ffmpeg"
+    if [[ ! -x "$FFMPEG_SRC" ]]; then
+        if [[ ! -f "$FFMPEG_ARCHIVE" ]]; then
+            curl -fsSL -o "$FFMPEG_ARCHIVE" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+        fi
+        ACTUAL="$(shasum -a 256 "$FFMPEG_ARCHIVE" | awk '{print $1}')"
+        if [[ "$ACTUAL" != "$FFMPEG_SHA256" ]]; then echo "FFmpeg source checksum mismatch (got $ACTUAL)." >&2; rm -f "$FFMPEG_ARCHIVE"; exit 1; fi
+        tar -xf "$FFMPEG_ARCHIVE" -C "$ROOT/.build"
+        (
+            cd "$ROOT/.build/ffmpeg-$FFMPEG_VERSION"
+            ./configure --prefix="$ROOT/.build/ffmpeg-$FFMPEG_VERSION-static" \
+                --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug \
+                --disable-ffplay --disable-ffprobe --disable-avdevice --disable-shared --enable-static \
+                --enable-demuxer=asf --enable-muxer=matroska --enable-protocol=file \
+                --enable-parser=vc1,h264,hevc,mpeg4video,aac,mpegaudio
+            make -j"$(sysctl -n hw.ncpu)"
+            make install
+        )
+    fi
+fi
+[[ -x "$FFMPEG_SRC" ]] || { echo "FFmpeg not found: $FFMPEG_SRC" >&2; exit 1; }
+cp "$FFMPEG_SRC" "$BIN/ffmpeg"
+# A local override is useful for development but must not introduce Homebrew-linked release dependencies.
+if otool -L "$BIN/ffmpeg" | awk 'NR>1 {print $1}' | grep -E '^(/opt/|/usr/local/|/Users/)'; then
+    echo 'FFmpeg must not link to non-system libraries.' >&2; exit 1
+fi
+"${SIGN[@]}" "$BIN/ffmpeg"
+# The license is kept in the repository so even an FFMPEG_BIN development build has the notice.
+cp "$ROOT/Support/FFmpeg-LGPL-2.1.txt" "$APP/Contents/Resources/Licenses/FFmpeg-LGPL-2.1.txt"
+"$BIN/ffmpeg" -version | head -1
+
 # Sign inside-out. Developer ID builds also get the hardened runtime and a secure timestamp.
 "${SIGN[@]}" "$FW/Versions/B/Autoupdate"
 "${SIGN[@]}" "$FW/Versions/B/Updater.app"

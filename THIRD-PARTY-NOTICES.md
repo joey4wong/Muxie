@@ -29,3 +29,7 @@ The DMG checksum is verified against https://handbrake.fr/checksums.php before u
 
 The bundled HandBrakeCLI includes the x265 H.265 software encoder, used when "x265" is chosen as the Compress encoder. Website: https://www.x265.org/ , source: https://bitbucket.org/multicoreware/x265_git . License: GPL-2.0.
 The hardware encoder option uses Apple's VideoToolbox framework, which is part of macOS and is not redistributed.
+
+## FFmpeg (bundled)
+
+Muxie.app includes a minimal `ffmpeg` command-line executable, used as a separate process solely to stream-copy ASF/WMV tracks into a temporary MKV before track identification and export. It contains no external codecs or third-party libraries and does not re-encode media. Copyright FFmpeg contributors. This build reports LGPL-2.1-or-later; its full license text ships at Contents/Resources/Licenses/FFmpeg-LGPL-2.1.txt. Version 8.0.1; website: https://ffmpeg.org/ ; corresponding source: https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz . The source archive is SHA-256 verified in build.sh. Build options are in build.sh; no FFmpeg source changes are made.

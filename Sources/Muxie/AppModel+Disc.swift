@@ -18,7 +18,7 @@ extension AppModel {
     }
     func ensureISOMounted() async throws {
         for index in sources.indices {
-            guard let iso = sources[index].originURL, isoMounts[sources[index].id] == nil else { continue }
+            guard let iso = sources[index].originURL, iso.pathExtension.lowercased() == "iso", isoMounts[sources[index].id] == nil else { continue }
             let mount = try await Task.detached(priority: .userInitiated) { try BluRayISO.attach(iso: iso) }.value
             isoMounts[sources[index].id] = mount
             sources[index].url = mount.mediaURL
@@ -29,7 +29,7 @@ extension AppModel {
     }
     func ensureQueueISOMounted(jobID: UUID, sources: inout [MediaSource]) async throws {
         for index in sources.indices {
-            guard let iso = sources[index].originURL, queueISOMounts[jobID]?[sources[index].id] == nil else { continue }
+            guard let iso = sources[index].originURL, iso.pathExtension.lowercased() == "iso", queueISOMounts[jobID]?[sources[index].id] == nil else { continue }
             let sourceID = sources[index].id
             let mount = try await Task.detached(priority: .userInitiated) { try BluRayISO.attach(iso: iso) }.value
             queueISOMounts[jobID, default: [:]][sourceID] = mount

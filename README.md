@@ -7,6 +7,7 @@ Source: https://github.com/joey4wong/Muxie
 ## Features
 
 - **Track editor for MKV.** Open a video, add audio from another file, add SRT subtitle tracks or tracks from another video, choose which tracks go in, and edit each track's name, language, default flag and forced flag.
+- **WMV import.** Opens `.wmv` files by stream-copying their tracks into a temporary MKV, then uses the usual track editor and Mux/Compress workflows. The original is untouched; unsupported tracks cause a clear import error rather than silent loss. Temporary copies need free disk space and are cleaned up when the source is removed or a queued job ends.
 - **Mux (lossless).** Copies tracks into a new MKV without re-encoding. Chapters, tags and attachments from the first file are kept, plus subtitle fonts from added files. Subtitles stay soft subtitles.
 - **Compress.** Re-encodes video to H.265 10-bit to make large files (for example a 22 to 30 GB Blu-ray) much smaller, and writes an **MP4** that plays natively on iPhone, iPad, Apple TV, QuickTime and in browsers (HEVC tagged `hvc1`, index at the front for streaming). AAC audio is copied, other audio becomes AAC, the default audio track comes first, chapters are kept, and SRT/ASS subtitles become MP4 text subtitles (ASS styling is not kept). Picture subtitles (Blu-ray PGS, DVD VobSub) cannot go into MP4 and are left out with a note; use Mux to keep them in an MKV. Pick the encoder with the bolt button in the window toolbar (shown when Compress is selected):
   - **x265 (software, Best):** the default; slower, usually the smallest files and the best detail and film grain.
@@ -30,7 +31,7 @@ Unnamed tracks are labeled Video / Audio / Subtitle (numbered per type when ther
 
 ## Requirements
 
-macOS 26 or later, Apple Silicon. Nothing else needs to be installed: Muxie.app contains its own copies of `mkvmerge` and `HandBrakeCLI` in `Contents/Resources/bin`.
+macOS 26 or later, Apple Silicon. Nothing else needs to be installed: Muxie.app contains its own copies of `mkvmerge`, `HandBrakeCLI`, and a minimal `ffmpeg` in `Contents/Resources/bin`.
 
 ## Open-source software Muxie builds on
 
@@ -38,6 +39,7 @@ macOS 26 or later, Apple Silicon. Nothing else needs to be installed: Muxie.app 
 | --- | --- | --- |
 | [MKVToolNix](https://mkvtoolnix.download/) (`mkvmerge`) | Reading tracks and writing the MKV in Mux mode | GPL-2.0 |
 | [HandBrake](https://handbrake.fr/) (`HandBrakeCLI`) | Compress: video and audio re-encoding and writing the MP4 | GPL-2.0 |
+| [FFmpeg](https://ffmpeg.org/) (`ffmpeg`) | Import WMV/ASF by stream-copying tracks into a temporary MKV | LGPL-2.1-or-later |
 | [x265](https://www.x265.org/) (inside HandBrake) | Software H.265 encoder | GPL-2.0 |
 | Apple VideoToolbox | Hardware H.265 encoder (system framework, reached through HandBrake) | Apple system API |
 | [Sparkle](https://sparkle-project.org/) | In-app update checks | MIT |
@@ -50,7 +52,7 @@ There is no separate help manual. For questions or problems, use **Help > Contac
 
 ## Updates
 
-**Muxie > Check for Updates…** looks for a newer version on GitHub Releases. Checks are manual only: there are no background checks and no prompts. The item is disabled while an import or export is running. Updates are signed with an EdDSA key and verified before they are unpacked; Muxie then replaces itself and relaunches. Update archives contain the bundled `mkvmerge`. See `RELEASING.md` to publish one.
+**Muxie > Check for Updates…** looks for a newer version on GitHub Releases. Checks are manual only: there are no background checks and no prompts. The item is disabled while an import or export is running. Updates are signed with an EdDSA key and verified before they are unpacked; Muxie then replaces itself and relaunches. Update archives contain the bundled media tools. See `RELEASING.md` to publish one.
 
 ## Build and test
 
@@ -66,4 +68,4 @@ Xcode with the macOS 26 SDK is required.
 
 ## License and third-party software
 
-Muxie's own source is licensed under **GPL-2.0-only** (see `LICENSE`). It embeds Sparkle (MIT) and bundles `mkvmerge` (MKVToolNix) and `HandBrakeCLI` (HandBrake), both GPL-2.0 and run as separate processes; corresponding sources are linked in `THIRD-PARTY-NOTICES.md`. Muxie is not an official MKVToolNix or HandBrake product. Details are in `THIRD-PARTY-NOTICES.md`.
+Muxie's own source is licensed under **GPL-2.0-only** (see `LICENSE`). It embeds Sparkle (MIT) and bundles `mkvmerge` (MKVToolNix), `HandBrakeCLI` (HandBrake), and a minimal FFmpeg, all run as separate processes; corresponding sources are linked in `THIRD-PARTY-NOTICES.md`. Muxie is not an official MKVToolNix or HandBrake product. Details are in `THIRD-PARTY-NOTICES.md`.

@@ -78,7 +78,7 @@ import UniformTypeIdentifiers
         panel.title = additional ? "Add Tracks" : "Open Video"
         panel.prompt = additional ? "Add" : "Open"
         if let source = sources.first { panel.directoryURL = source.displayURL.deletingLastPathComponent() }
-        panel.allowedContentTypes = (["iso"] + ["mkv", "mp4", "m4v", "mov", "avi", "webm", "mka", "mks", "srt", "ass", "ssa", "vtt", "sup", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "wav", "ogg", "opus"]).compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = (["iso"] + ["mkv", "mp4", "m4v", "mov", "avi", "wmv", "webm", "mka", "mks", "srt", "ass", "ssa", "vtt", "sup", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "wav", "ogg", "opus"]).compactMap { UTType(filenameExtension: $0) }
         panel.begin { [weak self] result in if result == .OK { Task { @MainActor in await self?.importFiles(panel.urls) } } }
     }
     func importFiles(_ urls: [URL]) async {
@@ -91,13 +91,14 @@ import UniformTypeIdentifiers
             let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
             if sources.contains(where: { $0.displayURL.standardizedFileURL.resolvingSymlinksInPath() == canonical }) { continue }
             if url.pathExtension.lowercased() == "iso" {
-                if !isoMounts.isEmpty || sources.contains(where: { $0.originURL != nil }) {
+                if !isoMounts.isEmpty || sources.contains(where: { $0.originURL?.pathExtension.lowercased() == "iso" }) {
                     failures.append("Only one disc image can be open at a time.")
                     continue
                 }
                 if !sources.isEmpty { failures.append("Open the disc image before adding other files."); continue }
             }
             var openedMount: BluRayMount?
+            var stagedWMV: URL?
             do {
                 let importURL: URL
                 let originURL: URL?
@@ -110,6 +111,13 @@ import UniformTypeIdentifiers
                     appendedParts = mount.extraParts
                     originURL = canonical
                     sourceBytes = mount.inputBytes
+                } else if WMVImport.isWMV(canonical) {
+                    let staging = try WMVImport.stagingURL()
+                    stagedWMV = staging
+                    try await Task.detached(priority: .userInitiated) { try WMVImport.remux(canonical, to: staging) }.value
+                    importURL = staging
+                    originURL = canonical
+                    sourceBytes = Int64((try? canonical.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
                 } else {
                     importURL = canonical
                     originURL = nil
@@ -128,7 +136,8 @@ import UniformTypeIdentifiers
                 if isPrimary && !supported.contains(where: { $0.type == "video" }) { throw MuxError.message("Open a video before adding audio or subtitles.") }
                 let sourceID = UUID()
                 let dvdPlan = openedMount?.dvd
-                sources.append(MediaSource(id: sourceID, url: importURL, originURL: originURL, container: dvdPlan != nil ? "DVD-Video" : (probe.container.type ?? importURL.pathExtension.uppercased()), byteSize: sourceBytes, appendedParts: appendedParts, dvd: dvdPlan))
+                sources.append(MediaSource(id: sourceID, url: importURL, originURL: originURL, container: dvdPlan != nil ? "DVD-Video" : (originURL.map(WMVImport.isWMV) == true ? "Windows Media" : (probe.container.type ?? importURL.pathExtension.uppercased())), byteSize: sourceBytes, appendedParts: appendedParts, dvd: dvdPlan))
+                stagedWMV = nil // The source now owns the temporary remux.
                 if let m = openedMount { isoMounts[sourceID] = m; openedMount = nil }
                 var added: [MediaTrack] = []
                 for t in supported {
@@ -148,6 +157,7 @@ import UniformTypeIdentifiers
                 tracks += added
             } catch {
                 if let openedMount { BluRayISO.detach(openedMount) }
+                if let stagedWMV { WMVImport.remove(stagedWMV) }
                 failures.append(error.localizedDescription)
             }
         }
@@ -234,17 +244,20 @@ import UniformTypeIdentifiers
         guard !importing, source.id != sources.first?.id else { return }
         tracks.removeAll { $0.sourceID == source.id }; sources.removeAll { $0.id == source.id }
         if let mount = isoMounts.removeValue(forKey: source.id) { BluRayISO.detach(mount) }
+        WMVImport.removeImports([source])
         if !tracks.contains(where: { $0.id == selected }) { selected = tracks.first?.id }; completed = nil
     }
     func reset() {
         guard !importing else { return }
         detachAllISO()
+        WMVImport.removeImports(sources)
         sources = []; tracks = []; selected = nil; completed = nil; warning = nil; filter = "All"; trackPage = 0
         exportMode = .mux; compressEligible = true; compressQuality = CompressQuality()
     }
     func prepareForQuit() {
         QueuePersistence.saveForTermination(jobs: queueJobs, hold: queueHoldFlag, resumePending: queueResumePending)
         queueJobs.removeAll()
+        WMVImport.removeImports(sources)
         detachAllISO()
         detachAllQueueISO()
     }
