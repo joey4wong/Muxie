@@ -240,7 +240,7 @@ struct ContentView: View {
                     Button { model.filter = filter } label: {
                         HStack(spacing: 5) {
                             Text(filter.label)
-                            Text("\(model.tracks.filter { filter.includes($0.kind) }.count)")
+                            Text("\(model.tracks.filter { filter.includes($0) }.count)")
                                 .font(.system(size: 10, weight: .medium, design: .rounded)).opacity(0.55)
                         }.font(.system(size: 11, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 8)
                             .foregroundStyle(model.filter == filter ? Color.primary : Color.secondary)
