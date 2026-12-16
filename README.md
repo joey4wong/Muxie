@@ -7,6 +7,7 @@ Source: https://github.com/joey4wong/Muxie
 ## Features
 
 - **Track editor for MKV.** Open a video, add audio from another file, add SRT subtitle tracks or tracks from another video, choose which tracks go in, and edit each track's name, language, default flag and forced flag.
+- **WMV import.** Opens `.wmv` files by stream-copying their tracks into a temporary MKV, then uses the usual track editor and Mux/Compress workflows. The original is untouched; unsupported tracks cause a clear import error rather than silent loss. Temporary copies need free disk space and are cleaned up when the source is removed or a queued job ends.
 - **Mux (lossless).** Copies tracks into a new MKV without re-encoding. Chapters, tags and attachments from the first file are kept, plus subtitle fonts from added files. Subtitles stay soft subtitles.
 - **MP4 (lossless).** Remuxes into an **MP4** without re-encoding, for players that do not take MKV (iPhone, iPad, Apple TV, QuickTime, browsers). Video (H.264, HEVC tagged `hvc1`, AV1) and audio (AAC, AC-3, E-AC-3, MP3, ALAC, FLAC) are copied bit for bit; SRT, ASS and WebVTT subtitles become MP4 text subtitles. Names, languages, default and forced flags and chapters are kept, and the index goes at the front for streaming. Tracks MP4 cannot carry (DTS, TrueHD, PCM, Opus, picture subtitles) are left out with a note; use Mux to keep them in an MKV or Compress to turn the audio into AAC. MP4 is offered only when a checked video track is H.264, HEVC or AV1.
 - **Compress.** Re-encodes video to H.265 10-bit to make large files (for example a 22 to 30 GB Blu-ray) much smaller, and writes an **MP4** that plays natively on iPhone, iPad, Apple TV, QuickTime and in browsers (HEVC tagged `hvc1`, index at the front for streaming). AAC audio is copied, other audio becomes AAC, the default audio track comes first, chapters are kept, and SRT/ASS subtitles become MP4 text subtitles (ASS styling is not kept). Picture subtitles (Blu-ray PGS, DVD VobSub) cannot go into MP4 and are left out with a note; use Mux to keep them in an MKV. Pick the encoder with the bolt button in the window toolbar (shown when Compress is selected):
@@ -40,7 +41,7 @@ macOS 26 or later, Apple Silicon. Nothing else needs to be installed: Muxie.app 
 | Project | Used for | License |
 | --- | --- | --- |
 | [MKVToolNix](https://mkvtoolnix.download/) (`mkvmerge`) | Reading tracks and writing the MKV in Mux mode | GPL-2.0 |
-| [FFmpeg](https://ffmpeg.org/) (`ffmpeg`, minimal LGPL build) | MP4: writing the lossless MP4 | LGPL-2.1-or-later |
+| [FFmpeg](https://ffmpeg.org/) (`ffmpeg`, minimal LGPL build) | Lossless MP4 export and temporary WMV/ASF import | LGPL-2.1-or-later |
 | [HandBrake](https://handbrake.fr/) (`HandBrakeCLI`) | Compress: video and audio re-encoding and writing the MP4 | GPL-2.0 |
 | [x265](https://www.x265.org/) (inside HandBrake) | Software H.265 encoder | GPL-2.0 |
 | Apple VideoToolbox | Hardware H.265 encoder (system framework, reached through HandBrake) | Apple system API |
@@ -67,7 +68,7 @@ Xcode with the macOS 26 SDK is required.
 ./unit-test.sh      # fast pure-logic checks; also runs on Linux with a Swift toolchain (CI job unit-linux)
 ```
 
-`build.sh` downloads Sparkle, MKVToolNix and HandBrake CLI at pinned versions and refuses them unless their SHA-256 matches published checksums. It builds a minimal, static, LGPL-only `ffmpeg` from the FFmpeg 8.1.4 source tag (commit checked), with only the Matroska demuxer, MP4 muxer, the parsers and the subtitle converters MP4 export needs. Builds are ad-hoc signed unless `SIGN_IDENTITY` is set; `release.sh` notarizes only when `NOTARY_PROFILE` is also set (see `RELEASING.md`). `TESTING.md` records what has been verified and what has not.
+`build.sh` downloads Sparkle, MKVToolNix and HandBrake CLI at pinned versions and refuses them unless their SHA-256 matches published checksums. It builds a minimal, static, LGPL-only `ffmpeg` from the FFmpeg 8.1.4 source tag (commit checked), with ASF/Matroska demuxers, Matroska/MP4 muxers, stream-copy parsers and text subtitle conversion. Builds are ad-hoc signed unless `SIGN_IDENTITY` is set; `release.sh` notarizes only when `NOTARY_PROFILE` is also set (see `RELEASING.md`). `TESTING.md` records what has been verified and what has not.
 
 ## License and third-party software
 

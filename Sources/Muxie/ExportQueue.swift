@@ -66,7 +66,14 @@ struct QueueJob: Identifiable, Equatable, Sendable, Codable {
 
     static func snapshot(sources: [MediaSource], tracks: [MediaTrack], mode: ExportMode, output: URL, quality: CompressQuality? = nil) -> QueueJob {
         let snapSources = sources.map { source -> MediaSource in
-            guard let iso = source.originURL else { return source }
+            guard let iso = source.originURL, iso.pathExtension.lowercased() == "iso" else {
+                if let original = source.originURL, WMVImport.isWMV(original) {
+                    var copy = source
+                    copy.url = original // Remux anew when the queued job runs, including after relaunch.
+                    return copy
+                }
+                return source
+            }
             var copy = source
             copy.url = iso
             copy.originURL = iso

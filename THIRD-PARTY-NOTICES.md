@@ -20,10 +20,10 @@ Bundled libraries keep their own licenses; their sources are available from thei
 
 ## FFmpeg (bundled)
 
-Muxie.app embeds an `ffmpeg` command-line executable built from FFmpeg, in Contents/Resources/bin. Muxie runs it as a separate process for the lossless MP4 export only (stream copy; it encodes nothing but MP4 text subtitles).
+Muxie.app embeds an `ffmpeg` command-line executable built from FFmpeg, in Contents/Resources/bin. Muxie runs it as a separate process for lossless MP4 export and temporary ASF/WMV-to-MKV import (stream copy; it encodes nothing but MP4 text subtitles).
 Copyright the FFmpeg developers. LGPL-2.1-or-later; the license text ships at Contents/Resources/Licenses/FFmpeg-LGPL-2.1.txt.
 Bundled version: 8.1.4. Website: https://ffmpeg.org/ , corresponding source: https://github.com/FFmpeg/FFmpeg (tag `n8.1.4`, commit `b591b1fc0f69af869a2462963b96ef8aeeb456b6`).
-Built by `build.sh` without modification, statically, with no GPL or nonfree parts and no external libraries. The configure options are in `build.sh`: `--disable-everything --disable-autodetect --disable-network` plus the file and pipe protocols, the Matroska demuxer, the MP4 muxer, the H.264, HEVC, AV1, AAC, AC-3, MPEG audio and FLAC parsers, the subtitle decoders SubRip, ASS, SSA, WebVTT and MOV text, the MOV text encoder, and the aac_adtstoasc and extract_extradata bitstream filters.
+Built by `build.sh` without modification, statically, with no GPL or nonfree parts and no external libraries. The configure options are in `build.sh`: `--disable-everything --disable-autodetect --disable-network` plus the file and pipe protocols, the ASF and Matroska demuxers, the Matroska and MP4 muxers, the VC-1, H.264, HEVC, AV1, MPEG-4, AAC, AC-3, MPEG audio and FLAC parsers, the subtitle decoders SubRip, ASS, SSA, WebVTT and MOV text, the MOV text encoder, and the aac_adtstoasc and extract_extradata bitstream filters.
 
 ## HandBrake (bundled)
 

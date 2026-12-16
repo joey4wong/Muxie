@@ -17,6 +17,7 @@ fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/muxie-tests.XXXXXX")"
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata:s:a:0 language=eng "$T/测试影片 sample.mp4"
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'sine=frequency=660:sample_rate=48000' -t 8 -c:a aac "$T/国语音轨.m4a"
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=44100' -t 2 -c:v wmv2 -c:a wmav2 "$T/Windows Media sample.wmv"
 printf '1\n00:00:00,500 --> 00:00:03,500\n你好，Muxie。\n' > "$T/简体中文.srt"
 printf '1\n00:00:00,500 --> 00:00:03,500\nHello, Muxie.\n' > "$T/English.srt"
 # Letterboxed 1080p: an 800-pixel-high picture with black bars (HandBrake would crop to 1920x800 by default).
@@ -51,7 +52,7 @@ done
   -map 0:v -map '[a0]' -map '[a1]' -c:v libx264 -pix_fmt yuv420p -c:a aac -metadata:s:a:0 language=eng -metadata:s:a:1 language=eng "$T/dual-audio.mp4"
 xcrun swiftc -disable-sandbox -swift-version 5 -target arm64-apple-macosx26.0 \
   "$ROOT/Sources/Muxie/WorkspaceLayout.swift" "$ROOT/Sources/Muxie/Engine.swift" "$ROOT/Sources/Muxie/Compress.swift" \
-  "$ROOT/Sources/Muxie/ExportSpace.swift" "$ROOT/Sources/Muxie/IdleSleepActivity.swift" "$ROOT/Sources/Muxie/TempFileRegistry.swift" \
+  "$ROOT/Sources/Muxie/ExportSpace.swift" "$ROOT/Sources/Muxie/IdleSleepActivity.swift" "$ROOT/Sources/Muxie/TempFileRegistry.swift" "$ROOT/Sources/Muxie/WMVImport.swift" \
   "$ROOT/Sources/Muxie/ExportQueue.swift" "$ROOT/Sources/Muxie/JobProgress.swift" "$ROOT/Sources/Muxie/VideoHDR.swift" \
   "$ROOT/Sources/Muxie/QueuePersistence.swift" "$ROOT/Sources/Muxie/ExportNotifications.swift" \
   "$ROOT/Sources/Muxie/AppModel.swift" "$ROOT/Sources/Muxie/AppModel+Queue.swift" "$ROOT/Sources/Muxie/AppModel+Disc.swift" \

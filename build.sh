@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds dist/Muxie.app: Muxie + the Sparkle updater framework. mkvmerge, HandBrakeCLI and a small FFmpeg are bundled.
 # mkvmerge comes from the checksum-verified official MKVToolNix release (override with MKVMERGE_BIN).
-# FFmpeg is built here from the official source at a pinned commit, with only what the MP4 export needs (override with FFMPEG_BIN).
+# FFmpeg is built here from the official source at a pinned commit, with the components for MP4 export and WMV import (override with FFMPEG_BIN).
 # Env: OUT_DIR (default ./dist), SIGN_IDENTITY (default "-" = ad-hoc).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -140,7 +140,7 @@ for f in "$LIBS"/*.dylib; do [[ -e "$f" ]] && "${SIGN[@]}" "$f"; done
 "${SIGN[@]}" "$BIN/HandBrakeCLI"
 "$BIN/HandBrakeCLI" --version | head -1
 
-# FFmpeg for lossless MP4 export: built from source with only the Matroska reader, the MP4 writer, text subtitle
+# FFmpeg for lossless MP4 export and WMV import: built from source with the ASF and Matroska readers, the MKV and MP4 writers, text subtitle
 # conversion and the parsers stream copy needs. No GPL parts, no external libraries: the result is LGPL-2.1-or-later and
 # links only system libraries. The git commit pins the exact source (git object IDs are content hashes).
 FFMPEG_VERSION=8.1.4
@@ -160,9 +160,9 @@ if [[ -z "$FFMPEG_SRC_BIN" ]]; then
                 --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug \
                 --disable-ffplay --disable-ffprobe --disable-avdevice --disable-shared --enable-static \
                 --enable-protocol=file,pipe \
-                --enable-demuxer=matroska \
-                --enable-muxer=mp4 \
-                --enable-parser=h264,hevc,av1,aac,ac3,mpegaudio,flac \
+                --enable-demuxer=asf,matroska \
+                --enable-muxer=matroska,mp4 \
+                --enable-parser=vc1,h264,hevc,av1,mpeg4video,aac,ac3,mpegaudio,flac \
                 --enable-decoder=h264,hevc,subrip,ass,ssa,webvtt,movtext \
                 --enable-encoder=movtext \
                 --enable-bsf=aac_adtstoasc,extract_extradata > "$FFMPEG_DIR/configure.log" 2>&1 \
@@ -178,16 +178,17 @@ if [[ -z "$FFMPEG_SRC_BIN" ]]; then
 fi
 [[ -x "$FFMPEG_SRC_BIN" ]] || { echo "ffmpeg not found: $FFMPEG_SRC_BIN" >&2; exit 1; }
 cp "$FFMPEG_SRC_BIN" "$BIN/ffmpeg"; chmod u+w "$BIN/ffmpeg"
-# Configure ignores misspelled component names, so check the parts MP4 export uses are really in the binary.
+# Configure ignores misspelled component names, so check the parts both features use are really in the binary.
 FFMPEG_ENCODERS="$("$BIN/ffmpeg" -hide_banner -encoders 2>/dev/null)"
 FFMPEG_FORMATS="$("$BIN/ffmpeg" -hide_banner -formats 2>/dev/null)"
 grep -q ' mov_text ' <<<"$FFMPEG_ENCODERS" || { echo 'The bundled ffmpeg has no mov_text encoder.' >&2; exit 1; }
-grep -qE ' D +matroska' <<<"$FFMPEG_FORMATS" && grep -qE ' E +mp4 ' <<<"$FFMPEG_FORMATS" \
-    || { echo 'The bundled ffmpeg lacks the Matroska demuxer or MP4 muxer.' >&2; exit 1; }
+grep -qE ' D +asf' <<<"$FFMPEG_FORMATS" && grep -qE ' D +matroska' <<<"$FFMPEG_FORMATS" && \
+    grep -qE ' E +matroska' <<<"$FFMPEG_FORMATS" && grep -qE ' E +mp4 ' <<<"$FFMPEG_FORMATS" \
+    || { echo 'The bundled ffmpeg lacks ASF/Matroska demuxing or Matroska/MP4 muxing.' >&2; exit 1; }
 if otool -L "$BIN/ffmpeg" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/)'; then
     echo 'The bundled ffmpeg links a library outside macOS.' >&2; exit 1
 fi
-[[ -f "$FFMPEG_DIR/LICENSE.txt" ]] && cp "$FFMPEG_DIR/LICENSE.txt" "$APP/Contents/Resources/Licenses/FFmpeg-LGPL-2.1.txt"
+cp "${FFMPEG_DIR}/LICENSE.txt" "$APP/Contents/Resources/Licenses/FFmpeg-LGPL-2.1.txt" 2>/dev/null || cp "$ROOT/Support/FFmpeg-LGPL-2.1.txt" "$APP/Contents/Resources/Licenses/FFmpeg-LGPL-2.1.txt"
 "${SIGN[@]}" "$BIN/ffmpeg"
 "$BIN/ffmpeg" -hide_banner -version | head -1
 
