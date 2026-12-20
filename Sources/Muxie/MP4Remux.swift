@@ -84,13 +84,8 @@ extension ExportPlan {
 }
 
 extension Engine {
-    static var ffmpegCandidates: [URL] {
-        var paths: [String] = []
-        if let root = ProcessInfo.processInfo.environment["MUXIE_BIN_DIR"] { paths.append((root as NSString).appendingPathComponent("ffmpeg")) }
-        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("bin/ffmpeg").path { paths.append(bundled) }
-        return paths.map { URL(fileURLWithPath: $0) }
-    }
-    static let ffmpegExecutable: URL? = ffmpegCandidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    /// Used by MP4 export and WMV import alike, so a WMV that opens can also be exported.
+    static let ffmpegExecutable = locate("ffmpeg", fallbacks: ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"])
 
     /// The note for checked tracks that an MP4 cannot hold.
     static func mp4LeftOutNote(_ tracks: [MediaTrack]) -> String? {
@@ -102,41 +97,28 @@ extension Engine {
     static func exportMP4(plan: ExportPlan, output: URL, mkvmerge: URL, ffmpeg: URL, job: RunningJob, progress: @escaping @Sendable (JobProgress) -> Void) throws -> String? {
         let fm = FileManager.default
         try checkOutput(output, mode: .mp4, plan: plan)
-        let destination = output.deletingLastPathComponent()
-        let base = output.deletingPathExtension().lastPathComponent
         let tag = String(UUID().uuidString.prefix(6))
         // A DVD title is first copied out of the disc image.
         let discShare = plan.sources.contains { $0.dvd != nil } ? 0.30 : 0
-        let (plan, discFolder, discNote) = try DVDExtract.materialize(plan: plan, destination: destination, base: base, job: job) { value in
+        let (plan, discFolder, discNote) = try DVDExtract.materialize(plan: plan, destination: output.deletingLastPathComponent(), base: output.deletingPathExtension().lastPathComponent, job: job) { value in
             var update = JobProgress.fraction(value * discShare)
             update.phase = .prepare
             progress(update)
         }
-        defer {
-            if let discFolder {
-                TempFileRegistry.unregister(discFolder)
-                try? fm.removeItem(at: discFolder)
-            }
-        }
+        defer { discFolder.map(TempFileRegistry.discard) }
         let wanted = plan.mp4Tracks
         guard let video = wanted.first, video.kind == .video else {
             throw MuxError.message(L10n.string("MP4 needs a checked H.264, HEVC or AV1 video track."))
         }
-        let remuxStaging = destination.appendingPathComponent("Muxie temp - \(base) (remux \(tag)).partial.mkv")
-        let mp4Staging = destination.appendingPathComponent("Muxie temp - \(base) (mp4 \(tag)).partial.mp4")
-        for url in [remuxStaging, mp4Staging] { TempFileRegistry.register(url) }
-        defer {
-            for url in [remuxStaging, mp4Staging] {
-                TempFileRegistry.unregister(url)
-                try? fm.removeItem(at: url)
-            }
-        }
+        let remuxStaging = stagingURL(for: output, label: "remux", tag: tag, extension: "mkv")
+        let mp4Staging = stagingURL(for: output, label: "mp4", tag: tag, extension: "mp4")
+        let staging = [remuxStaging, mp4Staging]
+        staging.forEach(TempFileRegistry.register)
+        defer { staging.forEach(TempFileRegistry.discard) }
         // Half of the remaining work is the MKV remux, half the copy into MP4 (both just move bytes).
         let remuxEnd = discShare + (1 - discShare) * 0.5
         let remuxResult = try job.run(engine: mkvmerge, arguments: plan.stagingArguments(output: remuxStaging, wanted: wanted, uncompressed: true)) { update in
-            var scaled = update
-            scaled.value = discShare + update.value * (remuxEnd - discShare)
-            scaled.phase = .prepare
+            var scaled = update.scaled(discShare, remuxEnd, phase: .prepare)
             scaled.etaSeconds = nil
             progress(scaled)
         }
@@ -144,12 +126,7 @@ extension Engine {
         if job.cancelled { throw CancellationError() }
         let staged = try identify(remuxStaging, engine: mkvmerge, job: job)
         let durationNs = staged.container.properties?.duration ?? 0
-        let result = try job.runFFmpeg(engine: ffmpeg, arguments: MP4Remux.ffmpegArguments(input: remuxStaging, output: mp4Staging, tracks: wanted), durationNs: durationNs) { update in
-            var scaled = update
-            scaled.value = remuxEnd + update.value * (1 - remuxEnd)
-            scaled.phase = .finalize
-            progress(scaled)
-        }
+        let result = try job.runFFmpeg(engine: ffmpeg, arguments: MP4Remux.ffmpegArguments(input: remuxStaging, output: mp4Staging, tracks: wanted), durationNs: durationNs) { progress($0.scaled(remuxEnd, 1, phase: .finalize)) }
         guard result.0 == 0, fm.fileExists(atPath: mp4Staging.path) else {
             let tail = result.1.components(separatedBy: .newlines).suffix(8).joined(separator: "\n")
             throw MuxError.message(L10n.string("FFmpeg could not write the MP4.") + "\n" + tail)
@@ -171,24 +148,16 @@ extension Engine {
             throw MuxError.message(L10n.string("The output is not an MP4. No output was saved."))
         }
         let tracks = probe.tracks.filter { $0.kind != nil }
-        guard tracks.count == wanted.count else {
-            throw MuxError.message(L10n.string("Output track count verification failed. No output was saved."))
+        try verifyTracks(tracks, expected: wanted, checkVideoLanguage: false) { actual, want in
+            switch want.kind {
+            case .video: return CodecName.isHEVC(actual.codec) == CodecName.isHEVC(want.codec) && CodecName.isAVC(actual.codec) == CodecName.isAVC(want.codec)
+            case .audio: return actual.codec.uppercased() == want.codec.uppercased() || (CodecName.isAAC(actual.codec) && CodecName.isAAC(want.codec))
+            case .subtitles: return true
+            }
         }
         var notes: [String] = []
         for (index, pair) in zip(tracks, wanted).enumerated() {
             let (actual, want) = pair
-            let codecOK: Bool
-            switch want.kind {
-            case .video: codecOK = CodecName.isHEVC(actual.codec) == CodecName.isHEVC(want.codec) && CodecName.isAVC(actual.codec) == CodecName.isAVC(want.codec)
-            case .audio: codecOK = actual.codec.uppercased() == want.codec.uppercased() || (CodecName.isAAC(actual.codec) && CodecName.isAAC(want.codec))
-            case .subtitles: codecOK = true
-            }
-            guard actual.kind == want.kind, codecOK else {
-                throw MuxError.message(L10n.string("Output track verification failed. No output was saved."))
-            }
-            guard want.kind == .video || LanguageTag.matches(wanted: want.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
-                throw MuxError.message(L10n.string("Output track language verification failed. No output was saved."))
-            }
             if let actualName = actual.properties.track_name, !want.name.isEmpty, actualName != want.name {
                 notes.append(L10n.format("Output track %lld is named \"%@\" instead of \"%@\" in the MP4. The track itself is unchanged.", index + 1, actualName, want.name))
             }
@@ -211,25 +180,16 @@ extension Engine {
 extension RunningJob {
     /// Runs FFmpeg with `-progress pipe:1`: progress on standard output, messages on standard error (kept for errors).
     func runFFmpeg(engine: URL, arguments: [String], durationNs: Int64, progress: @escaping @Sendable (JobProgress) -> Void) throws -> (Int32, String) {
-        let p = Process()
-        p.executableURL = engine
-        p.arguments = arguments
+        let p = Self.makeProcess(engine: engine, arguments: arguments)
         let outPipe = Pipe(), errPipe = Pipe()
         p.standardOutput = outPipe
         p.standardError = errPipe
-        p.standardInput = FileHandle.nullDevice
-        lock.lock()
-        if wasCancelled { lock.unlock(); throw CancellationError() }
-        do { try p.run(); process = p; if isPaused { kill(p.processIdentifier, SIGSTOP) }; lock.unlock() } catch { lock.unlock(); throw error }
+        try launch(p)
         let log = LogTailBuffer()
         let readGroup = DispatchGroup()
         readGroup.enter()
         DispatchQueue.global(qos: .utility).async {
-            while true {
-                let data = errPipe.fileHandleForReading.availableData
-                if data.isEmpty { break }
-                log.append(data)
-            }
+            RunningJob.drain(errPipe) { log.append($0) }
             readGroup.leave()
         }
         let started = Date()
@@ -241,19 +201,12 @@ extension RunningJob {
             if value >= 0.02 { update.etaSeconds = Date().timeIntervalSince(started) * (1 - value) / value }
             progress(update)
         }
-        while true {
-            let data = outPipe.fileHandleForReading.availableData
-            if data.isEmpty { break }
+        Self.drain(outPipe) { data in
             if let line = scanner.feed(data) { report(line) }
         }
         if let line = scanner.finish() { report(line) }
         p.waitUntilExit()
         readGroup.wait()
-        lock.lock()
-        process = nil
-        let cancelled = wasCancelled
-        lock.unlock()
-        if cancelled { throw CancellationError() }
-        return (p.terminationStatus, log.text)
+        return (try finish(p), log.text)
     }
 }

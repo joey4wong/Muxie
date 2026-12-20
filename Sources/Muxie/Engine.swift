@@ -218,14 +218,39 @@ final class RunningJob: @unchecked Sendable {
         let token = line[range.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " %\r\n"))
         return Double(token).map { min(1, max(0, $0 / 100)) }
     }
-    func run(engine: URL, arguments: [String], progress: @escaping @Sendable (JobProgress) -> Void = { _ in }) throws -> (Int32, Data) {
-        let p = Process(); p.executableURL = engine; p.arguments = arguments
-        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe; p.standardInput = FileHandle.nullDevice
+    /// A tool process with standard input closed and English messages (Muxie parses some of them).
+    static func makeProcess(engine: URL, arguments: [String]) -> Process {
+        let p = Process(); p.executableURL = engine; p.arguments = arguments; p.standardInput = FileHandle.nullDevice
         var environment = ProcessInfo.processInfo.environment; environment["LC_ALL"] = "en_US.UTF-8"; p.environment = environment
-        // Serialize launch with cancellation so a cancelled job cannot launch later.
-        lock.lock()
-        if wasCancelled { lock.unlock(); throw CancellationError() }
-        do { try p.run(); process = p; if isPaused { kill(p.processIdentifier, SIGSTOP) }; lock.unlock() } catch { lock.unlock(); throw error }
+        return p
+    }
+    /// Starts a tool for this job. Serialized with cancellation so a cancelled job cannot launch later; a tool launched
+    /// while paused is stopped right after it starts.
+    func launch(_ p: Process) throws {
+        lock.lock(); defer { lock.unlock() }
+        if wasCancelled { throw CancellationError() }
+        try p.run(); process = p
+        if isPaused { kill(p.processIdentifier, SIGSTOP) }
+    }
+    /// Waits for the tool to exit and returns its status; throws CancellationError if the job was cancelled meanwhile.
+    func finish(_ p: Process) throws -> Int32 {
+        p.waitUntilExit()
+        lock.lock(); process = nil; let cancelled = wasCancelled; lock.unlock()
+        if cancelled { throw CancellationError() }
+        return p.terminationStatus
+    }
+    /// Reads a pipe until the tool closes it, handing over each chunk as it arrives.
+    static func drain(_ pipe: Pipe, _ body: (Data) -> Void) {
+        while true {
+            let data = pipe.fileHandleForReading.availableData
+            if data.isEmpty { return }
+            body(data)
+        }
+    }
+    func run(engine: URL, arguments: [String], progress: @escaping @Sendable (JobProgress) -> Void = { _ in }) throws -> (Int32, Data) {
+        let p = Self.makeProcess(engine: engine, arguments: arguments)
+        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
+        try launch(p)
         let mkvMergeStarted = Date()
         // Read as bytes (see ProgressLineScanner): only the newest "#GUI#progress" line of each chunk is decoded.
         var all = Data()
@@ -239,26 +264,33 @@ final class RunningJob: @unchecked Sendable {
             }
             progress(update)
         }
-        while true {
-            let data = pipe.fileHandleForReading.availableData
-            if data.isEmpty { break }
+        Self.drain(pipe) { data in
             all.append(data)
             if let line = scanner.feed(data) { report(line, final: false) }
         }
         if let line = scanner.finish() { report(line, final: true) }
-        p.waitUntilExit(); lock.lock(); process = nil; let cancelled = wasCancelled; lock.unlock()
-        if cancelled { throw CancellationError() }; return (p.terminationStatus, all)
+        return (try finish(p), all)
     }
 }
 enum Engine {
-    static var candidates: [URL] {
+    /// Where a tool is looked for: `MUXIE_BIN_DIR`, then the app's bundled copy, then `fallbacks` (installed copies
+    /// that developer builds can use; releases bundle their own).
+    static func candidates(_ tool: String, fallbacks: [String] = []) -> [URL] {
         var paths: [String] = []
-        if let root = ProcessInfo.processInfo.environment["MUXIE_BIN_DIR"] { paths.append((root as NSString).appendingPathComponent("mkvmerge")) }
-        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("bin/mkvmerge").path { paths.append(bundled) }
-        paths += ["/Applications/MKVToolNix.app/Contents/MacOS/mkvmerge", NSHomeDirectory() + "/Applications/MKVToolNix.app/Contents/MacOS/mkvmerge", "/opt/homebrew/bin/mkvmerge", "/usr/local/bin/mkvmerge"]
-        return paths.map { URL(fileURLWithPath: $0) }
+        if let root = ProcessInfo.processInfo.environment["MUXIE_BIN_DIR"] { paths.append((root as NSString).appendingPathComponent(tool)) }
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("bin/\(tool)").path { paths.append(bundled) }
+        return (paths + fallbacks).map { URL(fileURLWithPath: $0) }
     }
-    static let executable: URL? = candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    /// The first executable copy of a tool (see `candidates`), or nil.
+    static func locate(_ tool: String, fallbacks: [String] = []) -> URL? {
+        candidates(tool, fallbacks: fallbacks).first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+    static let executable = locate("mkvmerge", fallbacks: ["/Applications/MKVToolNix.app/Contents/MacOS/mkvmerge", NSHomeDirectory() + "/Applications/MKVToolNix.app/Contents/MacOS/mkvmerge", "/opt/homebrew/bin/mkvmerge", "/usr/local/bin/mkvmerge"])
+    /// A temporary file next to the output, named so that leftovers are found and removed (see TempFileRegistry).
+    static func stagingURL(for output: URL, label: String = "", tag: String, extension ext: String) -> URL {
+        let base = output.deletingPathExtension().lastPathComponent
+        return output.deletingLastPathComponent().appendingPathComponent("Muxie temp - \(base) (\(label.isEmpty ? "" : label + " ")\(tag)).partial.\(ext)")
+    }
     static func identify(_ url: URL, engine: URL, job: RunningJob = RunningJob()) throws -> Probe {
         let result = try job.run(engine: engine, arguments: ["--ui-language", "en_US", "-J", url.path])
         guard result.0 <= 1 else { throw MuxError.message(L10n.format("Cannot read %@:", url.lastPathComponent) + "\n" + String(decoding: result.1, as: UTF8.self)) }
@@ -286,6 +318,19 @@ enum Engine {
             && (p.default_track ?? false) == wanted.isDefault
             && (p.forced_track ?? false) == wanted.isForced
     }
+    /// Reads back an output's tracks against the plan, in order: the count, each track's kind plus whatever `matches`
+    /// adds, and the language (of video tracks too only when `checkVideoLanguage`). Throws on the first difference.
+    static func verifyTracks(_ actual: [Probe.Track], expected: [MediaTrack], checkVideoLanguage: Bool, matches: (Probe.Track, MediaTrack) -> Bool = { _, _ in true }) throws {
+        guard actual.count == expected.count else { throw MuxError.message(L10n.string("Output track count verification failed. No output was saved.")) }
+        for (track, wanted) in zip(actual, expected) {
+            guard track.kind == wanted.kind, matches(track, wanted) else {
+                throw MuxError.message(L10n.string("Output track verification failed. No output was saved."))
+            }
+            guard (!checkVideoLanguage && wanted.kind == .video) || LanguageTag.matches(wanted: wanted.language, ietf: track.properties.language_ietf, legacy: track.properties.language) else {
+                throw MuxError.message(L10n.string("Output track language verification failed. No output was saved."))
+            }
+        }
+    }
     static func export(plan: ExportPlan, output: URL, engine: URL, job: RunningJob, progress: @escaping @Sendable (JobProgress) -> Void) throws -> String? {
         let fm = FileManager.default
         try checkOutput(output, mode: .mux, plan: plan)
@@ -300,36 +345,15 @@ enum Engine {
             if value >= 0.02 { update.etaSeconds = Date().timeIntervalSince(discStarted) * (1 - value) / value * 2 }
             progress(update)
         }
-        defer {
-            if let discFolder {
-                TempFileRegistry.unregister(discFolder)
-                try? fm.removeItem(at: discFolder)
-            }
-        }
-        let staging = destination.appendingPathComponent("Muxie temp - \(output.deletingPathExtension().lastPathComponent) (\(UUID().uuidString.prefix(6))).partial.mkv")
+        defer { discFolder.map(TempFileRegistry.discard) }
+        let staging = stagingURL(for: output, tag: String(UUID().uuidString.prefix(6)), extension: "mkv")
         TempFileRegistry.register(staging)
-        defer {
-            TempFileRegistry.unregister(staging)
-            try? fm.removeItem(at: staging)
-        }
-        let result = try job.run(engine: engine, arguments: plan.arguments(output: staging)) { update in
-            var scaled = update
-            scaled.value = discShare + update.value * (1 - discShare)
-            progress(scaled)
-        }
+        defer { TempFileRegistry.discard(staging) }
+        let result = try job.run(engine: engine, arguments: plan.arguments(output: staging)) { progress($0.scaled(discShare, 1)) }
         guard result.0 <= 1 else { throw MuxError.message(String(decoding: result.1, as: UTF8.self)) }
         if job.cancelled { throw CancellationError() }
         let probe = try identify(staging, engine: engine, job: job)
-        let expected = plan.orderedTracks
-        guard probe.tracks.count == expected.count else { throw MuxError.message(L10n.string("Output track count verification failed. No output was saved.")) }
-        for (actual, wanted) in zip(probe.tracks, expected) {
-            guard outputTrackMatches(actual, wanted) else {
-                throw MuxError.message(L10n.string("Output track verification failed. No output was saved."))
-            }
-            guard LanguageTag.matches(wanted: wanted.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
-                throw MuxError.message(L10n.string("Output track language verification failed. No output was saved."))
-            }
-        }
+        try verifyTracks(probe.tracks, expected: plan.orderedTracks, checkVideoLanguage: true, matches: outputTrackMatches)
         if job.cancelled { throw CancellationError() }
         try job.commit { try fm.moveItem(at: staging, to: output) }
         let notes = [discNote, result.0 == 1 ? String(decoding: result.1, as: UTF8.self) : nil].compactMap { $0 }

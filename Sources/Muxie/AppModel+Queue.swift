@@ -179,38 +179,38 @@ extension AppModel {
             self[job: jobID].state = .failed(L10n.string("The bundled mkvmerge is missing. Reinstall Muxie."))
             return
         }
-        if mode == .compress, Engine.handbrakeExecutable == nil {
-            self[job: jobID].state = .failed(L10n.string("The bundled HandBrakeCLI is missing. Reinstall Muxie."))
-            return
-        }
-        if mode == .mp4, Engine.ffmpegExecutable == nil {
-            self[job: jobID].state = .failed(L10n.string("The bundled FFmpeg is missing. Reinstall Muxie."))
-            return
+        // The second tool of the mode: HandBrakeCLI for Compress, FFmpeg for MP4 (Mux needs only mkvmerge).
+        let helper: URL
+        switch mode {
+        case .mux:
+            helper = engine
+        case .compress:
+            guard let handbrake = Engine.handbrakeExecutable else {
+                self[job: jobID].state = .failed(L10n.string("The bundled HandBrakeCLI is missing. Reinstall Muxie."))
+                return
+            }
+            helper = handbrake
+        case .mp4:
+            guard let ffmpeg = Engine.ffmpegExecutable else {
+                self[job: jobID].state = .failed(L10n.string("The bundled FFmpeg is missing. Reinstall Muxie."))
+                return
+            }
+            helper = ffmpeg
         }
         // The encoder and quality chosen when the job was queued; the toolbar may have changed since.
         let encoder = self[job: jobID].encoder ?? CompressEncoder.current
         let quality = self[job: jobID].quality ?? CompressQuality()
+        // Each export checks the output path and free space itself before writing anything (Engine.checkOutput).
         do {
-            let target = mode == .compress && quality.mode == .targetSize ? quality.targetBytes : nil
-            try ExportSpace.verifySpace(mode: mode, plan: plan, destination: output.deletingLastPathComponent(), compressTarget: target)
-        } catch {
-            self[job: jobID].state = .failed(error.localizedDescription)
-            return
-        }
-        do {
-            let handbrake = Engine.handbrakeExecutable
-            let ffmpeg = Engine.ffmpegExecutable
             let warnings = try await Task.detached(priority: .userInitiated) { [running] in
                 let report: @Sendable (JobProgress) -> Void = { update in
                     Task { @MainActor in self.updateQueueProgress(jobID: jobID, update: update) }
                 }
                 switch mode {
                 case .compress:
-                    guard let handbrake else { throw MuxError.message(L10n.string("The bundled HandBrakeCLI is missing. Reinstall Muxie.")) }
-                    return try Engine.exportCompressed(plan: plan, output: output, mkvmerge: engine, handbrake: handbrake, job: running, encoder: encoder, quality: quality, progress: report)
+                    return try Engine.exportCompressed(plan: plan, output: output, mkvmerge: engine, handbrake: helper, job: running, encoder: encoder, quality: quality, progress: report)
                 case .mp4:
-                    guard let ffmpeg else { throw MuxError.message(L10n.string("The bundled FFmpeg is missing. Reinstall Muxie.")) }
-                    return try Engine.exportMP4(plan: plan, output: output, mkvmerge: engine, ffmpeg: ffmpeg, job: running, progress: report)
+                    return try Engine.exportMP4(plan: plan, output: output, mkvmerge: engine, ffmpeg: helper, job: running, progress: report)
                 case .mux:
                     return try Engine.export(plan: plan, output: output, engine: engine, job: running, progress: report)
                 }

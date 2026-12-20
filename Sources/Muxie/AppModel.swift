@@ -142,8 +142,10 @@ import UniformTypeIdentifiers
                     let hasHEVC = probe.tracks.contains { $0.kind == .video && CodecName.isHEVC($0.codec) }
                     let isMP4 = container.contains("mp4") || container.contains("quicktime")
                     let readable = container.contains("matroska") || isMP4
-                    let dvProfile = hasHEVC && readable ? VideoHDR.dolbyVisionProfile(fileURL: importURL) : nil
-                    let hvcC = hasHEVC && isMP4 ? Engine.mp4HEVCConfigurationHex(fileURL: importURL) : nil
+                    // Both records sit near one end of the file: read the ends once for both.
+                    let ends = hasHEVC && readable ? Engine.fileEnds(importURL) : Data()
+                    let dvProfile = hasHEVC && readable ? VideoHDR.dolbyVisionProfile(containerBytes: ends) : nil
+                    let hvcC = hasHEVC && isMP4 ? Engine.mp4HEVCConfigurationHex(in: ends) : nil
                     return (probe, dvProfile, hvcC, SubtitleCharset.detect(fileURL: importURL))
                 }.value
                 let supported = probe.tracks.filter { $0.kind != nil }
@@ -203,9 +205,8 @@ import UniformTypeIdentifiers
     }
     func hdrCompressWarning() -> String? {
         guard exportMode == .compress else { return nil }
-        let badges = tracks.filter { $0.enabled && $0.kind == .video }.compactMap(\.hdrBadge)
         let profiles = tracks.filter { $0.enabled && $0.kind == .video }.compactMap { $0.dolbyVisionProfile ?? VideoHDR.dolbyVisionProfile(codecPrivateHex: $0.codecPrivateHex) }
-        return VideoHDR.compressExportWarning(badges: badges, encoder: CompressEncoder.current, dolbyVisionProfiles: profiles)
+        return VideoHDR.compressExportWarning(dolbyVisionProfiles: profiles)
     }
     func binding(_ id: UUID, _ keyPath: WritableKeyPath<MediaTrack, String>) -> Binding<String> {
         Binding(get: { self.tracks.first { $0.id == id }?[keyPath: keyPath] ?? "" }, set: { value in

@@ -238,9 +238,9 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(VideoHDR.dolbyVisionProfile(codecPrivateHex: dvP8) == 8, "dvcC profile 8")
         try check(VideoHDR.dolbyVisionProfile(codecPrivateHex: dvP5) == 5, "dvvC profile 5")
         // HandBrake keeps Profile 5 and 8 as they are; only Profile 7 is changed (converted to 8.1), so only it warns.
-        try check(VideoHDR.compressExportWarning(badges: [.dolbyVision], encoder: .software, dolbyVisionProfiles: [5]) == nil, "DV P5 needs no warning (HandBrake keeps it)")
-        try check(VideoHDR.compressExportWarning(badges: [.dolbyVision], encoder: .hardware, dolbyVisionProfiles: [7])?.contains("Profile 7") == true, "DV P7 warning")
-        try check(VideoHDR.compressExportWarning(badges: [.hdr10], encoder: .software) == nil, "Plain HDR10 needs no warning")
+        try check(VideoHDR.compressExportWarning(dolbyVisionProfiles: [5]) == nil, "DV P5 needs no warning (HandBrake keeps it)")
+        try check(VideoHDR.compressExportWarning(dolbyVisionProfiles: [7])?.contains("Profile 7") == true, "DV P7 warning")
+        try check(VideoHDR.compressExportWarning(dolbyVisionProfiles: []) == nil, "Plain HDR10 needs no warning")
         // The container record mkvmerge -J does not report: Matroska BlockAdditionMapping, and an MP4 box.
         let mkvDV = Data([0x00, 0x41, 0xE7, 0x84] + Array("dvvC".utf8) + [0x41, 0xED, 0x98, 0x01, 0x00, 0x10, 0x1d] + Array(repeating: 0, count: 20))
         let mp4DV = Data([0x00, 0x00, 0x00, 0x20] + Array("dvcC".utf8) + [0x01, 0x00, 0x0a, 0x3f] + Array(repeating: 0, count: 20))

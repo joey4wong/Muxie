@@ -6,19 +6,6 @@ import Foundation
 enum WMVImport {
     static func isWMV(_ url: URL) -> Bool { url.pathExtension.lowercased() == "wmv" }
 
-    static var ffmpegExecutable: URL? {
-        var candidates: [String] = []
-        if let root = ProcessInfo.processInfo.environment["MUXIE_BIN_DIR"] {
-            candidates.append((root as NSString).appendingPathComponent("ffmpeg"))
-        }
-        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("bin/ffmpeg").path {
-            candidates.append(bundled)
-        }
-        // Developer builds can use a locally installed copy; releases include their own.
-        candidates += ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-        return candidates.map { URL(fileURLWithPath: $0) }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
-
     static func stagingURL() throws -> URL {
         let directory = TempFileRegistry.supportDirectory.appendingPathComponent("WMV", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -56,7 +43,7 @@ enum WMVImport {
 
     /// Only changes the container. An unsupported source track fails rather than silently re-encoding or dropping it.
     static func remux(_ input: URL, to output: URL, job: RunningJob = RunningJob()) throws {
-        guard let ffmpeg = ffmpegExecutable else { throw MuxError.message("The bundled FFmpeg is missing. Reinstall Muxie to open WMV files.") }
+        guard let ffmpeg = Engine.ffmpegExecutable else { throw MuxError.message("The bundled FFmpeg is missing. Reinstall Muxie to open WMV files.") }
         try verifySpace(inputs: [input])
         TempFileRegistry.register(output)
         do {
@@ -71,10 +58,7 @@ enum WMVImport {
         }
     }
 
-    static func remove(_ url: URL) {
-        try? FileManager.default.removeItem(at: url)
-        TempFileRegistry.unregister(url)
-    }
+    static func remove(_ url: URL) { TempFileRegistry.discard(url) }
 
     static func removeImports(_ sources: [MediaSource]) {
         for source in sources where source.originURL.map(isWMV) == true && source.url != source.originURL {
