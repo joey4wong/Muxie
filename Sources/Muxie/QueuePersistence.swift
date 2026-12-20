@@ -41,13 +41,12 @@ enum QueuePersistence {
             var copy = job
             let interrupted: Bool
             switch job.state {
-            case .running(let value), .paused(let value):
+            case .running, .paused:
                 interrupted = true
                 copy.state = .queued
                 copy.progressPhase = nil
                 copy.progressFPS = nil
                 copy.progressETA = nil
-                _ = value
             default:
                 interrupted = false
             }

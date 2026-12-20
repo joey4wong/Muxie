@@ -116,14 +116,7 @@ struct CompressQuality: Codable, Equatable, Sendable {
 }
 
 extension Engine {
-    static var handbrakeCandidates: [URL] {
-        var paths: [String] = []
-        if let root = ProcessInfo.processInfo.environment["MUXIE_BIN_DIR"] { paths.append((root as NSString).appendingPathComponent("HandBrakeCLI")) }
-        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("bin/HandBrakeCLI").path { paths.append(bundled) }
-        paths += ["/usr/local/bin/HandBrakeCLI", "/opt/homebrew/bin/HandBrakeCLI"]
-        return paths.map { URL(fileURLWithPath: $0) }
-    }
-    static let handbrakeExecutable: URL? = handbrakeCandidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    static let handbrakeExecutable = locate("HandBrakeCLI", fallbacks: ["/usr/local/bin/HandBrakeCLI", "/opt/homebrew/bin/HandBrakeCLI"])
 
     /// Luma bit depth from an HEVCDecoderConfigurationRecord given as hex (as mkvmerge prints it), or nil if it cannot be read.
     static func hevcBitDepth(fromCodecPrivate hex: String?) -> Int? {
@@ -153,35 +146,42 @@ extension Engine {
 
     /// The HEVC decoder configuration record of an MP4 (its `hvcC` box) as hex, the form mkvmerge prints for MKV.
     /// mkvmerge reports no codec private data for MP4, so Muxie reads the box itself.
-    static func mp4HEVCConfigurationHex(fileURL: URL) -> String? {
-        let data = [UInt8](fileEnds(fileURL))
-        let tag: [UInt8] = Array("hvcC".utf8)
-        var i = 4
-        while i + 4 <= data.count {
-            if data[i] == tag[0], data[i + 1] == tag[1], data[i + 2] == tag[2], data[i + 3] == tag[3] {
-                let size = Int(data[i - 4]) << 24 | Int(data[i - 3]) << 16 | Int(data[i - 2]) << 8 | Int(data[i - 1])
+    static func mp4HEVCConfigurationHex(fileURL: URL) -> String? { mp4HEVCConfigurationHex(in: fileEnds(fileURL)) }
+
+    /// `mp4HEVCConfigurationHex(fileURL:)` on bytes already read with `fileEnds`.
+    static func mp4HEVCConfigurationHex(in data: Data) -> String? {
+        data.withUnsafeBytes { raw -> String? in
+            let b = raw.bindMemory(to: UInt8.self)
+            let tag = Data("hvcC".utf8)
+            var from = data.startIndex
+            while let r = data.range(of: tag, in: from..<data.endIndex) {
+                from = r.lowerBound + 1
+                let i = r.lowerBound - data.startIndex
+                guard i >= 4, i + 4 < b.count else { continue }
+                let size = Int(b[i - 4]) << 24 | Int(b[i - 3]) << 16 | Int(b[i - 2]) << 8 | Int(b[i - 1])
                 let end = i - 4 + size
-                if size > 8 + 22, end <= data.count, data[i + 4] == 1 {
-                    return data[(i + 4)..<end].map { String(format: "%02X", $0) }.joined()
+                if size > 8 + 22, end <= b.count, b[i + 4] == 1 {
+                    return b[(i + 4)..<end].map { String(format: "%02X", $0) }.joined()
                 }
             }
-            i += 1
+            return nil
         }
-        return nil
     }
 
     /// MaxCLL and MaxFALL from an MP4's content light level box (`clli`), which mkvmerge does not report.
-    static func mp4ContentLightLevel(fileURL: URL) -> (maxCLL: Int, maxFALL: Int)? {
-        let data = [UInt8](fileEnds(fileURL))
-        guard let range = Data(data).range(of: Data("clli".utf8)), range.upperBound + 4 <= data.count else { return nil }
+    static func mp4ContentLightLevel(fileURL: URL) -> (maxCLL: Int, maxFALL: Int)? { mp4ContentLightLevel(in: fileEnds(fileURL)) }
+
+    static func mp4ContentLightLevel(in data: Data) -> (maxCLL: Int, maxFALL: Int)? {
+        guard let range = data.range(of: Data("clli".utf8)), range.upperBound + 4 <= data.endIndex else { return nil }
         let o = range.upperBound
         return (Int(data[o]) << 8 | Int(data[o + 1]), Int(data[o + 2]) << 8 | Int(data[o + 3]))
     }
 
     /// Whether an MP4 carries HDR10 static metadata (mastering display or content light level boxes).
-    static func mp4HasHDRMastering(fileURL: URL) -> Bool {
-        let data = fileEnds(fileURL)
-        return ["mdcv", "clli", "SmDm", "CoLL"].contains { data.range(of: Data($0.utf8)) != nil }
+    static func mp4HasHDRMastering(fileURL: URL) -> Bool { mp4HasHDRMastering(in: fileEnds(fileURL)) }
+
+    static func mp4HasHDRMastering(in data: Data) -> Bool {
+        ["mdcv", "clli", "SmDm", "CoLL"].contains { data.range(of: Data($0.utf8)) != nil }
     }
 
     /// AAC sources with at most 5.1 channels are copied untouched (no generation loss, no encode time).
@@ -267,50 +267,33 @@ extension Engine {
     static func exportCompressed(plan: ExportPlan, output: URL, mkvmerge: URL, handbrake: URL, job: RunningJob, encoder: CompressEncoder = CompressEncoder.current, quality: CompressQuality = CompressQuality(), progress: @escaping @Sendable (JobProgress) -> Void) throws -> String? {
         let fm = FileManager.default
         try checkOutput(output, mode: .compress, plan: plan, compressTarget: quality.mode == .targetSize ? quality.targetBytes : nil)
-        let destination = output.deletingLastPathComponent()
         let tag = String(UUID().uuidString.prefix(6))
-        let base = output.deletingPathExtension().lastPathComponent
         // A DVD title is first copied out of the disc image (a small part of a compress job).
         let discShare = plan.sources.contains { $0.dvd != nil } ? 0.05 : 0
-        let (plan, discFolder, discNote) = try DVDExtract.materialize(plan: plan, destination: destination, base: base, job: job) { value in
+        let (plan, discFolder, discNote) = try DVDExtract.materialize(plan: plan, destination: output.deletingLastPathComponent(), base: output.deletingPathExtension().lastPathComponent, job: job) { value in
             var update = JobProgress.fraction(value * discShare)
             update.phase = .prepare
             progress(update)
         }
-        defer {
-            if let discFolder {
-                TempFileRegistry.unregister(discFolder)
-                try? fm.removeItem(at: discFolder)
-            }
-        }
-        let remuxStaging = destination.appendingPathComponent("Muxie temp - \(base) (remux \(tag)).partial.mkv")
-        let encodeStaging = destination.appendingPathComponent("Muxie temp - \(base) (encode \(tag)).partial.mp4")
-        for url in [remuxStaging, encodeStaging] { TempFileRegistry.register(url) }
-        defer {
-            for url in [remuxStaging, encodeStaging] {
-                TempFileRegistry.unregister(url)
-                try? fm.removeItem(at: url)
-            }
-        }
+        defer { discFolder.map(TempFileRegistry.discard) }
+        let remuxStaging = stagingURL(for: output, label: "remux", tag: tag, extension: "mkv")
+        let encodeStaging = stagingURL(for: output, label: "encode", tag: tag, extension: "mp4")
+        let staging = [remuxStaging, encodeStaging]
+        staging.forEach(TempFileRegistry.register)
+        defer { staging.forEach(TempFileRegistry.discard) }
         guard plan.orderedTracks.contains(where: { $0.kind == .video }) else {
             throw MuxError.message(L10n.string("Compress needs at least one enabled video track."))
         }
-        let hbInputArgs = plan.handbrakeInputArguments(output: remuxStaging)
-        let remuxResult = try job.run(engine: mkvmerge, arguments: hbInputArgs) { update in
-            var scaled = update
-            scaled.value = discShare + update.value * (0.10 - discShare)
-            scaled.phase = .prepare
-            progress(scaled)
-        }
+        let remuxResult = try job.run(engine: mkvmerge, arguments: plan.handbrakeInputArguments(output: remuxStaging)) { progress($0.scaled(discShare, 0.10, phase: .prepare)) }
         guard remuxResult.0 <= 1 else { throw MuxError.message(String(decoding: remuxResult.1, as: UTF8.self)) }
         if job.cancelled { throw CancellationError() }
         let remuxProbe = try identify(remuxStaging, engine: mkvmerge, job: job)
-        let sourceHeight = remuxProbe.tracks.first(where: { $0.kind == .video })?.pixelHeight
-            ?? plan.tracks.first(where: { $0.kind == .video })?.pixelHeight ?? 1080
+        let sourceVideo = remuxProbe.tracks.first(where: { $0.kind == .video })
+        let sourceHeight = sourceVideo?.pixelHeight ?? plan.tracks.first(where: { $0.kind == .video })?.pixelHeight ?? 1080
         let hdrSource = plan.tracks.first(where: { $0.kind == .video && $0.enabled })?.colorTransfer
         let sourceAudioTracks = remuxProbe.tracks.filter { $0.kind == .audio }
         let sourceAudioChannels = sourceAudioTracks.map { $0.properties.audio_channels ?? 2 }
-        let sourceAudioIsAAC = sourceAudioTracks.map { $0.codec.uppercased().contains("AAC") }
+        let sourceAudioIsAAC = sourceAudioTracks.map { CodecName.isAAC($0.codec) }
         let profile = CompressProfile(height: sourceHeight)
         let sourceCodec = plan.orderedTracks.first(where: { $0.kind == .video })?.codec.uppercased() ?? ""
         let isMPEG2 = sourceCodec.contains("MPEG-1/2") || sourceCodec.contains("MPEG-2")
@@ -325,15 +308,10 @@ extension Engine {
             videoBitrate = kbps
         }
         let subtitleCount = remuxProbe.tracks.filter { $0.kind == .subtitles }.count
-        let wantedSubtitles = plan.compressTracks.filter { $0.kind == .subtitles }
-        let defaultSubtitle = wantedSubtitles.firstIndex(where: \.isDefault).map { $0 + 1 }
+        let expected = plan.compressTracks
+        let defaultSubtitle = expected.filter { $0.kind == .subtitles }.firstIndex(where: \.isDefault).map { $0 + 1 }
         let hbArgs = handbrakeArguments(input: remuxStaging, output: encodeStaging, profile: profile, encoder: encoder, quality: quality, videoBitrateKbps: videoBitrate, deinterlace: sourceHeight <= 576 && isMPEG2, sourceAudioChannels: sourceAudioChannels, sourceAudioIsAAC: sourceAudioIsAAC, subtitleCount: subtitleCount, defaultSubtitle: defaultSubtitle, audioNames: sourceAudioTracks.map { $0.properties.track_name ?? "" })
-        let hbResult = try job.runHandBrake(engine: handbrake, arguments: hbArgs) { update in
-            var scaled = update
-            scaled.value = 0.10 + update.value * 0.88
-            scaled.phase = .encode
-            progress(scaled)
-        }
+        let hbResult = try job.runHandBrake(engine: handbrake, arguments: hbArgs) { progress($0.scaled(0.10, 0.98, phase: .encode)) }
         let hbLog = hbResult.1
         if let encoderError = Self.handBrakeMissingEncoderMessage(in: hbLog, encoder: encoder) {
             throw MuxError.message(encoderError)
@@ -345,33 +323,31 @@ extension Engine {
             throw MuxError.message(L10n.string("HandBrake did not produce an output file.") + "\n" + tail)
         }
         let encodedProbe = try identify(encodeStaging, engine: mkvmerge, job: job)
+        // The MP4 boxes that mkvmerge does not report (hvcC, HDR mastering, Dolby Vision) are read from these bytes once.
+        let encodedEnds = fileEnds(encodeStaging)
         guard let video = encodedProbe.tracks.first(where: { $0.kind == .video }) else {
             throw MuxError.message(L10n.string("Compressed output has no video track."))
         }
-        let vcodec = video.codec.uppercased()
-        guard vcodec.contains("HEVC") || vcodec.contains("H.265") else {
+        guard CodecName.isHEVC(video.codec) else {
             throw MuxError.message(L10n.string("Compressed output video codec verification failed."))
         }
-        guard hevcBitDepth(fromCodecPrivate: video.properties.codec_private_data ?? mp4HEVCConfigurationHex(fileURL: encodeStaging)) == 10 else {
+        guard hevcBitDepth(fromCodecPrivate: video.properties.codec_private_data ?? mp4HEVCConfigurationHex(in: encodedEnds)) == 10 else {
             throw MuxError.message(L10n.string("Compressed output is not 10-bit."))
         }
-        if let dims = video.properties.pixel_dimensions, let height = Int(dims.split(separator: "x").last ?? ""), height > profile.maxHeight {
+        if let height = video.pixelHeight, height > profile.maxHeight {
             throw MuxError.message(L10n.string("Compressed output exceeds the target resolution."))
         }
         let audioTracks = encodedProbe.tracks.filter { $0.kind == .audio }
-        let wantedEncodeAudio = plan.orderedTracks.filter { $0.kind == .audio && plan.audioNeedsEncode($0) }.count
-        guard (wantedEncodeAudio == 0 || !audioTracks.isEmpty), audioTracks.allSatisfy({ $0.codec.uppercased().contains("AAC") }) else {
+        let wantedEncodeAudio = plan.orderedTracks.contains { $0.kind == .audio && plan.audioNeedsEncode($0) }
+        guard !wantedEncodeAudio || !audioTracks.isEmpty, audioTracks.allSatisfy({ CodecName.isAAC($0.codec) }) else {
             throw MuxError.message(L10n.string("Compressed output audio codec verification failed."))
         }
         if !sourceAudioChannels.isEmpty {
-            guard audioTracks.count == sourceAudioChannels.count else {
-                throw MuxError.message(L10n.string("Compressed output audio channel layout verification failed."))
+            let channelsOK = audioTracks.count == sourceAudioChannels.count && zip(audioTracks, sourceAudioChannels).allSatisfy { actual, source in
+                (actual.properties.audio_channels ?? 0) == CompressSettings.encodedChannelCount(sourceChannels: source)
             }
-            for (actual, source) in zip(audioTracks, sourceAudioChannels) {
-                let expected = CompressSettings.encodedChannelCount(sourceChannels: source)
-                guard (actual.properties.audio_channels ?? 0) == expected else {
-                    throw MuxError.message(L10n.string("Compressed output audio channel layout verification failed."))
-                }
+            guard channelsOK else {
+                throw MuxError.message(L10n.string("Compressed output audio channel layout verification failed."))
             }
         }
         if let transfer = hdrSource, transfer == 16 || transfer == 18,
@@ -380,33 +356,16 @@ extension Engine {
         }
         var notes: [String] = []
         if let discNote { notes.append(discNote) }
-        let sourceVideo = remuxProbe.tracks.first(where: { $0.kind == .video })?.properties
-        let hadMastering = sourceVideo?.max_luminance != nil || sourceVideo?.max_content_light != nil
-        let keptMastering = video.properties.max_luminance != nil || video.properties.max_content_light != nil || mp4HasHDRMastering(fileURL: encodeStaging)
+        let hadMastering = sourceVideo?.properties.max_luminance != nil || sourceVideo?.properties.max_content_light != nil
+        let keptMastering = video.properties.max_luminance != nil || video.properties.max_content_light != nil || mp4HasHDRMastering(in: encodedEnds)
         if hdrSource == 16, hadMastering, !keptMastering {
             notes.append(L10n.string("The HDR10 mastering metadata (mastering display and MaxCLL) was not kept. Players fall back to default brightness mapping."))
         }
-        let probe = encodedProbe
-        let expected = plan.compressTracks
-        let outputTracks = probe.tracks.filter { $0.kind != nil }
-        guard outputTracks.count == expected.count else {
-            throw MuxError.message(L10n.string("Output track count verification failed. No output was saved."))
-        }
+        // The video codec and every audio codec were checked above; this checks the order, kinds and languages.
+        let outputTracks = encodedProbe.tracks.filter { $0.kind != nil }
+        try verifyTracks(outputTracks, expected: expected, checkVideoLanguage: false)
         for (index, pair) in zip(outputTracks, expected).enumerated() {
             let (actual, wanted) = pair
-            let typeOK = actual.kind == wanted.kind
-            let codecOK: Bool
-            switch wanted.kind {
-            case .video: codecOK = actual.codec.uppercased().contains("HEVC")
-            case .audio: codecOK = actual.codec.uppercased().contains("AAC")
-            default: codecOK = true
-            }
-            guard typeOK && codecOK else {
-                throw MuxError.message(L10n.string("Output track verification failed. No output was saved."))
-            }
-            guard wanted.kind == .video || LanguageTag.matches(wanted: wanted.language, ietf: actual.properties.language_ietf, legacy: actual.properties.language) else {
-                throw MuxError.message(L10n.string("Output track language verification failed. No output was saved."))
-            }
             // A display name can change when HandBrake writes MP4 handler names.
             // The track itself was verified above; do not discard completed video over a label.
             let actualName = actual.properties.track_name ?? ""
@@ -424,7 +383,7 @@ extension Engine {
             notes.append(L10n.format("Picture subtitles left out (%lld, %@): MP4 can only carry text subtitles such as SRT. Use Mux to keep them in an MKV.", dropped.count, codecs))
         }
         if let wantedDV = plan.orderedTracks.first(where: { $0.kind == .video })?.dolbyVisionProfile,
-           VideoHDR.dolbyVisionProfile(fileURL: encodeStaging) == nil {
+           VideoHDR.dolbyVisionProfile(containerBytes: encodedEnds) == nil {
             notes.append(wantedDV == 5
                 ? L10n.string("Dolby Vision Profile 5 was not kept, so the colours in this file will be wrong. Use Mux for this video.")
                 : L10n.format("Dolby Vision (Profile %lld) was not kept. The file plays as HDR10.", wantedDV))
@@ -536,19 +495,11 @@ struct HandBrakeProgressScanner {
 
 extension RunningJob {
     func runHandBrake(engine: URL, arguments: [String], progress: @escaping @Sendable (JobProgress) -> Void) throws -> (Int32, String) {
-        let p = Process()
-        p.executableURL = engine
-        p.arguments = arguments
+        let p = Self.makeProcess(engine: engine, arguments: arguments)
         let errPipe = Pipe()
         p.standardOutput = errPipe
         p.standardError = errPipe
-        p.standardInput = FileHandle.nullDevice
-        var environment = ProcessInfo.processInfo.environment
-        environment["LC_ALL"] = "en_US.UTF-8"
-        p.environment = environment
-        lock.lock()
-        if wasCancelled { lock.unlock(); throw CancellationError() }
-        do { try p.run(); process = p; if isPaused { kill(p.processIdentifier, SIGSTOP) }; lock.unlock() } catch { lock.unlock(); throw error }
+        try launch(p)
         let log = LogTailBuffer()
         let readGroup = DispatchGroup()
         readGroup.enter()
@@ -564,9 +515,7 @@ extension RunningJob {
                 progress(update)
             }
             var scanner = HandBrakeProgressScanner()
-            while true {
-                let data = errPipe.fileHandleForReading.availableData
-                if data.isEmpty { break }
+            RunningJob.drain(errPipe) { data in
                 log.append(data)
                 if let line = scanner.feed(data) { report(line) }
             }
@@ -575,11 +524,6 @@ extension RunningJob {
         }
         p.waitUntilExit()
         readGroup.wait()
-        lock.lock()
-        process = nil
-        let cancelled = wasCancelled
-        lock.unlock()
-        if cancelled { throw CancellationError() }
-        return (p.terminationStatus, log.text)
+        return (try finish(p), log.text)
     }
 }

@@ -42,6 +42,12 @@ enum TempFileRegistry {
         save(records)
     }
 
+    /// Deletes a temporary file or folder, then forgets it (a record left by a crash in between is cleaned up later).
+    static func discard(_ url: URL) {
+        try? fm.removeItem(at: url)
+        unregister(url)
+    }
+
     static func load() -> [TempFileRecord] {
         guard let data = try? Data(contentsOf: registryURL),
               let records = try? JSONDecoder().decode([TempFileRecord].self, from: data) else { return [] }

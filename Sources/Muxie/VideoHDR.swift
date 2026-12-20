@@ -16,16 +16,19 @@ enum VideoHDR {
   static func badge(transfer: Int?, codecPrivateHex: String?) -> HDRBadge? {
         // HDR10+ dynamic metadata (ST 2094-40) travels in-band per frame and is invisible to mkvmerge -J,
         // so it cannot be told from plain HDR10 at import; only the transfer characteristics are reliable.
-        if dolbyVisionHeuristic(codecPrivateHex: codecPrivateHex) { return .dolbyVision }
+        if hasDolbyVisionRecord(codecPrivateHex: codecPrivateHex) { return .dolbyVision }
         guard let transfer else { return nil }
         if transfer == 16 { return .hdr10 }
         if transfer == 18 { return .hlg }
         return nil
     }
 
+    /// "dvcC" and "dvvC" in hex: the tags of a Dolby Vision configuration record inside codec private data.
+    private static let dolbyVisionTags = ["64766343", "64767643"]
+
     static func dolbyVisionProfile(codecPrivateHex: String?) -> Int? {
         guard let hex = codecPrivateHex?.lowercased() else { return nil }
-        for magic in ["64766343", "64767643"] {
+        for magic in dolbyVisionTags {
             var from = hex.startIndex
             while let r = hex.range(of: magic, range: from..<hex.endIndex) {
                 let start = r.upperBound
@@ -42,29 +45,23 @@ enum VideoHDR {
         return nil
     }
 
-    private static func dolbyVisionHeuristic(codecPrivateHex: String?) -> Bool {
+    private static func hasDolbyVisionRecord(codecPrivateHex: String?) -> Bool {
         guard let hex = codecPrivateHex?.lowercased() else { return false }
-        return hex.contains("64766343") || hex.contains("64767643")
+        return dolbyVisionTags.contains { hex.contains($0) }
     }
 
     /// Dolby Vision profile from the container's configuration record, which `mkvmerge -J` does not report:
     /// Matroska keeps it in a BlockAdditionMapping (type dvcC/dvvC/dvwC), MP4 in a box of the same name.
     /// Reads the first and last 16 MB (MP4 files may keep `moov` at the end). Nil when there is none.
-    static func dolbyVisionProfile(fileURL: URL) -> Int? {
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
-        defer { try? handle.close() }
-        let window = 16 << 20
-        if let head = try? handle.read(upToCount: window), let profile = dolbyVisionProfile(containerBytes: head) { return profile }
-        if let size = try? handle.seekToEnd(), size > UInt64(window) {
-            try? handle.seek(toOffset: size - UInt64(window))
-            if let tail = try? handle.read(upToCount: window), let profile = dolbyVisionProfile(containerBytes: tail) { return profile }
-        }
-        return nil
-    }
+    static func dolbyVisionProfile(fileURL: URL) -> Int? { dolbyVisionProfile(containerBytes: Engine.fileEnds(fileURL)) }
 
     /// Finds a DOVIDecoderConfigurationRecord (version major, minor, then profile in the top 7 bits) after a dvcC/dvvC/dvwC tag.
     static func dolbyVisionProfile(containerBytes data: Data) -> Int? {
-        let b = [UInt8](data)
+        // Scans the bytes in place: copying 32 MB into an array first costs more than the scan.
+        data.withUnsafeBytes { dolbyVisionProfile(bytes: $0.bindMemory(to: UInt8.self)) }
+    }
+
+    private static func dolbyVisionProfile(bytes b: UnsafeBufferPointer<UInt8>) -> Int? {
         var i = 3
         while i + 4 <= b.count {
             defer { i += 1 }
@@ -92,7 +89,7 @@ enum VideoHDR {
 
     /// HandBrake 1.11.2 passes HDR10+ and Dolby Vision (profiles 5, 7, 8, 10) through both H.265 10-bit encoders by default,
     /// so only the cases that change the stream are worth a warning.
-    static func compressExportWarning(badges: [HDRBadge], encoder: CompressEncoder, dolbyVisionProfiles: [Int] = []) -> String? {
+    static func compressExportWarning(dolbyVisionProfiles: [Int]) -> String? {
         var lines: [String] = []
         if dolbyVisionProfiles.contains(7) {
             lines.append(L10n.string("This video is Dolby Vision Profile 7 (UHD Blu-ray). Compress converts it to Profile 8.1 and drops the enhancement layer."))
