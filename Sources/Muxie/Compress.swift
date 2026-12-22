@@ -24,14 +24,22 @@ enum CompressEncoder: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 enum CompressProfile {
-    case hd, uhd
-    init(height: Int) { self = height > 1080 ? .uhd : .hd }
+    case hd, qhd, uhd
+    /// Wide 4K films can be 1440 lines high or less (3840 × 1392), so 1440p also needs a width of at most 2560.
+    /// An unknown width counts as 4K, which never scales the picture down.
+    init(height: Int, width: Int? = nil) {
+        if height <= 1080 { self = .hd }
+        else if height <= 1440, let width, width <= 2560 { self = .qhd }
+        else { self = .uhd }
+    }
     /// HandBrake VideoToolbox quality (0–100, higher is better); tuned by the owner after real-file tests.
-    var quality: Int { self == .uhd ? 60 : 65 }
+    /// 1440p sits between the two tuned values.
+    var quality: Int { switch self { case .hd: return 65; case .qhd: return 63; case .uhd: return 60 } }
     /// x265 constant quality (RF, lower is better).
-    var rf: Int { self == .uhd ? 23 : 21 }
-    var maxWidth: Int { self == .uhd ? 3840 : 1920 }
-    var maxHeight: Int { self == .uhd ? 2160 : 1080 }
+    var rf: Int { switch self { case .hd: return 21; case .qhd: return 22; case .uhd: return 23 } }
+    /// 4096 keeps DCI 4K (4096 × 2160) at its own size.
+    var maxWidth: Int { switch self { case .hd: return 1920; case .qhd: return 2560; case .uhd: return 4096 } }
+    var maxHeight: Int { switch self { case .hd: return 1080; case .qhd: return 1440; case .uhd: return 2160 } }
 }
 
 enum CompressSettings {
@@ -55,6 +63,19 @@ enum CompressSettings {
 
     static func encodedChannelCount(sourceChannels: Int) -> Int {
         min(max(sourceChannels, 1), maxAACChannels)
+    }
+
+    /// The name of an output audio track: the chosen name, or its channel layout when it has none.
+    /// Without a name HandBrake writes "Stereo", even on a 5.1 track.
+    static func audioName(_ name: String, sourceChannels: Int) -> String {
+        guard name.isEmpty else { return name }
+        let channels = encodedChannelCount(sourceChannels: sourceChannels)
+        switch channels {
+        case 1: return "Mono"
+        case 2: return "Stereo"
+        case 6: return "5.1"
+        default: return "\(channels) ch"
+        }
     }
 
     static func handbrakeMixdown(sourceChannels: Int) -> String {
@@ -278,7 +299,8 @@ extension Engine {
         defer { discFolder.map(TempFileRegistry.discard) }
         let remuxStaging = stagingURL(for: output, label: "remux", tag: tag, extension: "mkv")
         let encodeStaging = stagingURL(for: output, label: "encode", tag: tag, extension: "mp4")
-        let staging = [remuxStaging, encodeStaging]
+        let flagsStaging = stagingURL(for: output, label: "flags", tag: tag, extension: "mp4")
+        let staging = [remuxStaging, encodeStaging, flagsStaging]
         staging.forEach(TempFileRegistry.register)
         defer { staging.forEach(TempFileRegistry.discard) }
         guard plan.orderedTracks.contains(where: { $0.kind == .video }) else {
@@ -290,11 +312,12 @@ extension Engine {
         let remuxProbe = try identify(remuxStaging, engine: mkvmerge, job: job)
         let sourceVideo = remuxProbe.tracks.first(where: { $0.kind == .video })
         let sourceHeight = sourceVideo?.pixelHeight ?? plan.tracks.first(where: { $0.kind == .video })?.pixelHeight ?? 1080
+        let sourceWidth = sourceVideo?.pixelWidth ?? plan.tracks.first(where: { $0.kind == .video })?.pixelWidth
         let hdrSource = plan.tracks.first(where: { $0.kind == .video && $0.enabled })?.colorTransfer
         let sourceAudioTracks = remuxProbe.tracks.filter { $0.kind == .audio }
         let sourceAudioChannels = sourceAudioTracks.map { $0.properties.audio_channels ?? 2 }
         let sourceAudioIsAAC = sourceAudioTracks.map { CodecName.isAAC($0.codec) }
-        let profile = CompressProfile(height: sourceHeight)
+        let profile = CompressProfile(height: sourceHeight, width: sourceWidth)
         let sourceCodec = plan.orderedTracks.first(where: { $0.kind == .video })?.codec.uppercased() ?? ""
         let isMPEG2 = sourceCodec.contains("MPEG-1/2") || sourceCodec.contains("MPEG-2")
         var videoBitrate: Int? = nil
@@ -310,7 +333,7 @@ extension Engine {
         let subtitleCount = remuxProbe.tracks.filter { $0.kind == .subtitles }.count
         let expected = plan.compressTracks
         let defaultSubtitle = expected.filter { $0.kind == .subtitles }.firstIndex(where: \.isDefault).map { $0 + 1 }
-        let hbArgs = handbrakeArguments(input: remuxStaging, output: encodeStaging, profile: profile, encoder: encoder, quality: quality, videoBitrateKbps: videoBitrate, deinterlace: sourceHeight <= 576 && isMPEG2, sourceAudioChannels: sourceAudioChannels, sourceAudioIsAAC: sourceAudioIsAAC, subtitleCount: subtitleCount, defaultSubtitle: defaultSubtitle, audioNames: sourceAudioTracks.map { $0.properties.track_name ?? "" })
+        let hbArgs = handbrakeArguments(input: remuxStaging, output: encodeStaging, profile: profile, encoder: encoder, quality: quality, videoBitrateKbps: videoBitrate, deinterlace: sourceHeight <= 576 && isMPEG2, sourceAudioChannels: sourceAudioChannels, sourceAudioIsAAC: sourceAudioIsAAC, subtitleCount: subtitleCount, defaultSubtitle: defaultSubtitle, audioNames: zip(sourceAudioTracks, sourceAudioChannels).map { CompressSettings.audioName($0.properties.track_name ?? "", sourceChannels: $1) })
         let hbResult = try job.runHandBrake(engine: handbrake, arguments: hbArgs) { progress($0.scaled(0.10, 0.98, phase: .encode)) }
         let hbLog = hbResult.1
         if let encoderError = Self.handBrakeMissingEncoderMessage(in: hbLog, encoder: encoder) {
@@ -325,6 +348,7 @@ extension Engine {
         let encodedProbe = try identify(encodeStaging, engine: mkvmerge, job: job)
         // The MP4 boxes that mkvmerge does not report (hvcC, HDR mastering, Dolby Vision) are read from these bytes once.
         let encodedEnds = fileEnds(encodeStaging)
+        let dolbyVisionNote = try dolbyVisionNote(source: plan.orderedTracks.first(where: { $0.kind == .video })?.dolbyVisionProfile, encoded: VideoHDR.dolbyVisionProfile(containerBytes: encodedEnds))
         guard let video = encodedProbe.tracks.first(where: { $0.kind == .video }) else {
             throw MuxError.message(L10n.string("Compressed output has no video track."))
         }
@@ -382,15 +406,37 @@ extension Engine {
             let codecs = Set(dropped.map(\.codec)).sorted().joined(separator: ", ")
             notes.append(L10n.format("Picture subtitles left out (%lld, %@): MP4 can only carry text subtitles such as SRT. Use Mux to keep them in an MKV.", dropped.count, codecs))
         }
-        if let wantedDV = plan.orderedTracks.first(where: { $0.kind == .video })?.dolbyVisionProfile,
-           VideoHDR.dolbyVisionProfile(containerBytes: encodedEnds) == nil {
-            notes.append(wantedDV == 5
-                ? L10n.string("Dolby Vision Profile 5 was not kept, so the colours in this file will be wrong. Use Mux for this video.")
-                : L10n.format("Dolby Vision (Profile %lld) was not kept. The file plays as HDR10.", wantedDV))
+        if let dolbyVisionNote { notes.append(dolbyVisionNote) }
+        // HandBrake marks the default subtitle as forced and drops the real forced flags. A flag is not worth losing a
+        // finished encode over: when it cannot be corrected, the file is saved with a note.
+        var finished = encodeStaging
+        let forced = expected.filter { $0.kind == .subtitles }.map(\.isForced)
+        if !forced.isEmpty {
+            do {
+                // Adding a flag writes a second copy of the MP4; the remux is no longer needed, so free its space first.
+                try? fm.removeItem(at: remuxStaging)
+                let corrected = try MP4ForcedFlags.apply(forced, to: encodeStaging, scratch: flagsStaging, isCancelled: { job.cancelled })
+                guard try MP4ForcedFlags.read(corrected) == forced else { throw MP4ForcedFlags.Failure.unreadable }
+                finished = corrected
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                notes.append(L10n.string("The forced flags of the subtitles could not be corrected. The subtitles are still in the MP4."))
+            }
         }
         if job.cancelled { throw CancellationError() }
-        try job.commit { try fm.moveItem(at: encodeStaging, to: output) }
+        try job.commit { try fm.moveItem(at: finished, to: output) }
         return notes.isEmpty ? nil : notes.joined(separator: "\n\n")
+    }
+
+    /// The note for Dolby Vision that was lost in the encode, nil when it was kept or there was none. Profile 5 has no
+    /// HDR10 picture to fall back to: without its metadata the colours are wrong, so that is an error.
+    static func dolbyVisionNote(source: Int?, encoded: Int?) throws -> String? {
+        guard let source, encoded == nil else { return nil }
+        if source == 5 {
+            throw MuxError.message(L10n.string("Dolby Vision Profile 5 was not kept, so the colours would be wrong. No output was saved. Use Mux for this video."))
+        }
+        return L10n.format("Dolby Vision (Profile %lld) was not kept. The file plays as HDR10.", source)
     }
 
     /// Overall fraction done across HandBrake passes ("task 1 of 2" is the first pass of a two-pass encode).

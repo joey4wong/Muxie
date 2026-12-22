@@ -198,6 +198,8 @@
 "Picture subtitles left out (%lld, %@): MP4 can only carry text subtitles such as SRT. Use Mux to keep them in an MKV." = "已略过图形字幕（%lld 条，%@）：MP4 只能容纳 SRT 等文本字幕。如需保留请用“封装”输出 MKV。";
 "HDR and Dolby Vision" = "HDR 与杜比视界";
 "Dolby Vision (Profile %lld) was not kept. The file plays as HDR10." = "未保留杜比视界（Profile %lld），文件将以 HDR10 播放。";
+"Dolby Vision Profile 5 was not kept, so the colours would be wrong. No output was saved. Use Mux for this video." = "未保留杜比视界 Profile 5，颜色将不正确，因此没有保存输出文件。此视频请使用“封装”。";
+"The forced flags of the subtitles could not be corrected. The subtitles are still in the MP4." = "无法修正字幕的强制标记。字幕仍在 MP4 中。";
 "Dolby Vision Profile 5 was not kept, so the colours in this file will be wrong. Use Mux for this video." = "未保留杜比视界 Profile 5，此文件的颜色将不正确。此视频请使用“封装”。";
 "This video is Dolby Vision Profile 7 (UHD Blu-ray). Compress converts it to Profile 8.1 and drops the enhancement layer." = "此视频为杜比视界 Profile 7（UHD 蓝光）。压缩会将其转换为 Profile 8.1 并丢弃增强层。";
 "The HDR10 mastering metadata (mastering display and MaxCLL) was not kept. Players fall back to default brightness mapping." = "未保留 HDR10 母版元数据（母版显示器与 MaxCLL），播放器将使用默认亮度映射。";

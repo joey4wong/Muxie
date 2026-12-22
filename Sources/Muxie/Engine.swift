@@ -26,6 +26,7 @@ struct Probe: Decodable {
         var id: Int; var type: String; var codec: String; var properties: Properties
         /// The track type Muxie handles, or nil for buttons, data and other tracks it leaves alone.
         var kind: TrackKind? { TrackKind(rawValue: type) }
+        var pixelWidth: Int? { properties.pixel_dimensions.flatMap { Int($0.split(separator: "x").first ?? "") } }
         var pixelHeight: Int? { properties.pixel_dimensions.flatMap { Int($0.split(separator: "x").last ?? "") } }
     }
     var container: Container; var tracks: [Track]; var errors: [String]?
@@ -54,6 +55,7 @@ struct MediaTrack: Identifiable, Equatable, Sendable, Codable {
     var audioChannels: Int? = nil
     var isAAC: Bool? = nil
     var pixelHeight: Int? = nil
+    var pixelWidth: Int? = nil
     var codecPrivateHex: String? = nil
     var colorTransfer: Int? = nil
     var hdrBadge: HDRBadge? = nil

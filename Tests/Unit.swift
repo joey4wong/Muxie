@@ -26,6 +26,8 @@ final class ProgressSeen: @unchecked Sendable {
         let c = Checks()
         languageAndTracks(c)
         releaseNames(c)
+        compressRules(c)
+        forcedFlags(c)
         progressParsing(c)
         mp4Planning(c)
         spaceAndLayout(c)
@@ -61,6 +63,35 @@ final class ProgressSeen: @unchecked Sendable {
         c.check(TrackKind.allCases.map(\.rawValue) == ["video", "audio", "subtitles"] && TrackKind.audio.label == "Audio", "Track kind names")
     }
 
+    static func fails<T>(_ body: () throws -> T) -> Bool { do { _ = try body(); return false } catch { return true } }
+
+    static func compressRules(_ c: Checks) {
+        c.check(CompressProfile(height: 1080, width: 1920) == .hd && CompressProfile(height: 1440, width: 2560) == .qhd && CompressProfile(height: 1392, width: 3840) == .uhd && CompressProfile(height: 1440) == .uhd && CompressProfile(height: 2160, width: 4096) == .uhd, "Compress profiles: 1080p, 1440p, wide 4K, unknown width, DCI 4K")
+        c.check(CompressProfile.qhd.rf == 22 && CompressProfile.qhd.quality == 63 && CompressProfile.uhd.maxWidth == 4096, "1440p has its own quality; DCI 4K keeps its width")
+        c.check(CompressSettings.audioName("", sourceChannels: 8) == "5.1" && CompressSettings.audioName("", sourceChannels: 2) == "Stereo" && CompressSettings.audioName("", sourceChannels: 1) == "Mono" && CompressSettings.audioName("Director", sourceChannels: 6) == "Director", "Unnamed audio is named after its output layout")
+        c.check(fails { try Engine.dolbyVisionNote(source: 5, encoded: nil) } && !fails { try Engine.dolbyVisionNote(source: 5, encoded: 5) } && (try? Engine.dolbyVisionNote(source: 7, encoded: nil)) != nil, "Losing Dolby Vision Profile 5 is an error, Profile 7 a note")
+    }
+
+    static func forcedFlags(_ c: Checks) {
+        func be(_ n: Int, _ bytes: Int = 4) -> Data { Data((0..<bytes).map { UInt8(truncatingIfNeeded: n >> (8 * (bytes - 1 - $0))) }) }
+        func box(_ type: String, _ body: Data) -> Data { be(body.count + 8) + Data(type.utf8) + body }
+        func trak(_ handler: String, table: Data, udta: Data?) -> Data {
+            let mdia = box("hdlr", be(0) + be(0) + Data(handler.utf8) + be(0)) + box("minf", box("stbl", table))
+            return box("trak", box("mdia", mdia) + (udta.map { box("udta", $0) } ?? Data()))
+        }
+        let stco = box("stco", be(0) + be(2) + be(1000) + be(2000)), co64 = box("co64", be(0) + be(1) + be(5_000_000_000, 8))
+        let moov = box("moov", trak("vide", table: stco, udta: nil) + trak("sbtl", table: stco, udta: MP4ForcedFlags.kindBox) + trak("sbtl", table: co64, udta: nil) + trak("sbtl", table: stco, udta: box("name", Data("x".utf8))) + trak("text", table: stco, udta: nil))
+        c.check((try? MP4ForcedFlags.flags(moov: moov)) == [true, false, false], "Forced flags are read per subtitle track, chapters skipped")
+        c.check(!fails { try MP4ForcedFlags.edit(moov: moov, forced: [true, false, false]) } && (try? MP4ForcedFlags.edit(moov: moov, forced: [true, false, false])) == nil, "Right forced flags change nothing")
+        let cleared = try? MP4ForcedFlags.edit(moov: moov, forced: [false, false, false])
+        c.check(cleared?.count == moov.count && (try? MP4ForcedFlags.flags(moov: cleared ?? Data())) == [false, false, false], "Clearing a forced flag keeps the index size")
+        let set = (try? MP4ForcedFlags.edit(moov: moov, forced: [false, true, true])) ?? Data()
+        let delta = set.count - moov.count
+        c.check(delta == 2 * MP4ForcedFlags.kindBox.count + 8 && set.prefix(4) == be(set.count) && (try? MP4ForcedFlags.flags(moov: set)) == [false, true, true], "Setting forced flags adds the boxes and grows their parents")
+        c.check(set.range(of: be(1000 + delta) + be(2000 + delta)) != nil && set.range(of: be(5_000_000_000 + delta, 8)) != nil && set.range(of: be(1000) + be(2000)) == nil, "Setting forced flags moves every chunk offset")
+        c.check(fails { try MP4ForcedFlags.edit(moov: moov, forced: [true]) }, "A subtitle count mismatch is refused")
+    }
+
     static func releaseNames(_ c: Checks) {
         var name = ReleaseName(baseName: "The.Film.1968.1080p.BluRay.x264", videoHeight: 1080, hdr: nil, hasAudio: true, encoder: .software, group: "Joey")
         c.check(name.fileName == "The.Film.1968.1080p.BluRay.x265.10bit.AAC.Joey.mp4", "Release name: title, year, resolution, source, codec, group")
@@ -70,6 +101,8 @@ final class ProgressSeen: @unchecked Sendable {
         c.check(name.fileName == "The.Film.1968.1080p.BluRay.x265.10bit.AAC.MyGroup.mp4", "Release name: spaces removed from the group tag")
         name = ReleaseName(baseName: "Movie (2021) [WEB-DL]", videoHeight: 2160, hdr: .dolbyVision, hasAudio: false, encoder: .hardware, group: "A/B")
         c.check(name.fileName == "Movie.2021.4K.WEB-DL.DV.HEVC.10bit.AB.mp4", "Release name: 4K, Dolby Vision, hardware, no audio, unsafe characters removed")
+        name.videoHeight = 1440; name.videoWidth = 2560
+        c.check(name.resolution == "1440p", "Release name: 1440p is not called 4K")
         name = ReleaseName(baseName: "disc", videoHeight: 480, hdr: nil, hasAudio: true, encoder: .software, fromISO: true, fromDVD: true, group: "")
         c.check(name.fileName == nil, "No release name without a year")
         name.baseName = "Old Film 1950-compressed"

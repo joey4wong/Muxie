@@ -11,6 +11,7 @@ extension AppModel {
         return ReleaseName(
             baseName: baseName,
             videoHeight: video?.pixelHeight ?? 1080,
+            videoWidth: video?.pixelWidth,
             hdr: video?.hdrBadge,
             hasAudio: tracks.contains { $0.enabled && $0.kind == .audio },
             encoder: CompressEncoder.current,

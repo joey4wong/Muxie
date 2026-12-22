@@ -4,10 +4,11 @@
 import Foundation
 
 /// Release-style name for a compressed film, e.g. Title.Year.1080p.BluRay.x265.10bit.AAC.Group.mp4
-/// (4K in place of 1080p for UHD). Nil when no year can be found in the source file name.
+/// (4K or 1440p in place of 1080p for larger pictures). Nil when no year can be found in the source file name.
 struct ReleaseName {
     var baseName: String
     var videoHeight: Int
+    var videoWidth: Int? = nil
     var hdr: HDRBadge?
     var hasAudio: Bool
     var encoder: CompressEncoder
@@ -38,7 +39,13 @@ struct ReleaseName {
     private static let unsafe = CharacterSet(charactersIn: "/:\\*?\"<>|,'\u{2019}!")
     static func clean(_ word: String) -> String { String(word.unicodeScalars.filter { !unsafe.contains($0) }) }
 
-    var resolution: String { videoHeight > 1080 ? "4K" : videoHeight <= 576 ? "\(videoHeight)p" : "1080p" }
+    var resolution: String {
+        switch CompressProfile(height: videoHeight, width: videoWidth) {
+        case .uhd: return "4K"
+        case .qhd: return "1440p"
+        case .hd: return videoHeight <= 576 ? "\(videoHeight)p" : "1080p"
+        }
+    }
 
     var hdrTag: String? {
         switch hdr {
