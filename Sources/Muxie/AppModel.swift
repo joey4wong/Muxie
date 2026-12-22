@@ -41,7 +41,7 @@ import UniformTypeIdentifiers
     /// The first checked video track: it decides which export modes are offered.
     var checkedVideo: MediaTrack? { tracks.first { $0.kind == .video && $0.enabled } }
     /// Compress profile of the checked video, for showing the default quality values.
-    var compressProfile: CompressProfile { CompressProfile(height: checkedVideo?.pixelHeight ?? 1080) }
+    var compressProfile: CompressProfile { CompressProfile(height: checkedVideo?.pixelHeight ?? 1080, width: checkedVideo?.pixelWidth) }
     /// MP4 copies the video as it is, so it needs a codec MP4 carries (H.264, HEVC or AV1).
     var mp4Eligible: Bool { checkedVideo.map { MP4Remux.videoSupported(codec: $0.codec) } ?? true }
     /// Modes shown in the switch above the Export button.

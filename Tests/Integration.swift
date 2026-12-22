@@ -202,6 +202,28 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(namedAudio.count == 1 && namedAudio[0].codec.contains("AAC") && namedAudio[0].properties.audio_channels == 2 && namedAudio[0].properties.language == "jpn", "Compress re-encodes a named AC-3 stereo track to Japanese stereo AAC")
         try check(namedAudio[0].properties.track_name == "Stereo" && namedWarning == nil, "Compress keeps a generic audio name such as Stereo, without a warning")
 
+        // Unnamed 5.1 audio gets its layout as name (HandBrake alone writes "Stereo"), and forced flags follow the user's
+        // choice (HandBrake alone marks the default subtitle as forced and drops the real flag).
+        let flagModel = AppModel()
+        await flagModel.importFiles([fixture.appendingPathComponent("ac3-51.mkv"), fixture.appendingPathComponent("English.srt"), fixture.appendingPathComponent("简体中文.srt")])
+        for track in flagModel.tracks { flagModel.boolBinding(track.id, \.enabled).wrappedValue = true }
+        let flagSubs = flagModel.tracks.filter { $0.kind == .subtitles }
+        flagModel.boolBinding(flagSubs[0].id, \.isDefault).wrappedValue = true
+        flagModel.boolBinding(flagSubs[1].id, \.isForced).wrappedValue = true
+        let flagPlan = ExportPlan(sources: flagModel.sources, tracks: flagModel.tracks)
+        let flagWanted = flagPlan.compressTracks.filter { $0.kind == .subtitles }.map(\.isForced)
+        let flagOut = run.appendingPathComponent("forced flags compress.mp4")
+        let flagNote = try Engine.exportCompressed(plan: flagPlan, output: flagOut, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob(), encoder: .software) { _ in }
+        let flagTracks = try Engine.identify(flagOut, engine: engine).tracks
+        try check(flagTracks.first { $0.kind == .audio }?.properties.track_name == "5.1", "Compress names an unnamed 5.1 track 5.1")
+        try check(flagWanted.filter { $0 }.count == 1 && (try MP4ForcedFlags.read(flagOut)) == flagWanted && flagNote == nil, "Compress keeps the forced flag and does not force the default subtitle")
+        let flagDecode = Process()
+        // The full FFmpeg: the bundled one cannot read MP4.
+        flagDecode.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["FFMPEG"] ?? "/opt/homebrew/bin/ffmpeg")
+        flagDecode.arguments = ["-nostdin", "-v", "error", "-xerror", "-i", flagOut.path, "-map", "0:v", "-map", "0:a", "-f", "null", "-"]
+        try flagDecode.run(); flagDecode.waitUntilExit()
+        try check(flagDecode.terminationStatus == 0 && !(try fm.contentsOfDirectory(atPath: run.path)).contains { $0.contains("(flags ") }, "The corrected MP4 decodes without errors and no staging copy is left")
+
         // The file just produced is HEVC 10-bit <= 1080p, so compressing it again must not be offered.
         let again = AppModel()
         await again.importFiles([compressedURL])
@@ -262,7 +284,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
             throw MuxError.message("Compress cancellation ignored")
         } catch is CancellationError { }
         try check(compressWitness.value && !fm.fileExists(atPath: compressCancelURL.path), "Compress cancellation removes partial output")
-        try check(CompressProfile(height: 1080).quality == 65 && CompressProfile(height: 2160).quality == 60 && CompressProfile(height: 2160).maxWidth == 3840, "Compress profile table")
+        try check(CompressProfile(height: 1080).quality == 65 && CompressProfile(height: 2160).quality == 60 && CompressProfile(height: 2160).maxWidth == 4096, "Compress profile table")
         try check(ExportMode.mux.label == "Mux" && ExportMode.mp4.label == "MP4" && ExportMode.compress.label == "Compress", "Export mode labels Mux, MP4 and Compress")
         // Lossless MP4: the same streams in an MP4, through the queue and the bundled FFmpeg.
         guard Engine.ffmpegExecutable != nil else { throw MuxError.message("Bundled ffmpeg missing") }

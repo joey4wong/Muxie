@@ -68,6 +68,7 @@ extension MediaTrack {
         switch kind {
         case .video:
             pixelHeight = t.pixelHeight
+            pixelWidth = t.pixelWidth
             codecPrivateHex = p.codec_private_data ?? (CodecName.isHEVC(t.codec) ? mp4HEVCConfiguration() : nil)
             colorTransfer = p.color_transfer_characteristics
             dolbyVisionProfile = fileDVProfile ?? VideoHDR.dolbyVisionProfile(codecPrivateHex: p.codec_private_data)
