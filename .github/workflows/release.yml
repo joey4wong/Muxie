@@ -18,6 +18,15 @@ jobs:
           VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Support/Info.plist)"
           [[ "v$VERSION" == "$GITHUB_REF_NAME" ]] || { echo "Tag $GITHUB_REF_NAME does not match version $VERSION" >&2; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      # Same paths and key as ci.yml, so a release reuses the dependencies CI cached on main.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .build/Sparkle-*
+            .build/MKVToolNix-*
+            .build/HandBrake*
+            .build/FFmpeg-*
+          key: deps-${{ hashFiles('build.sh') }}
       - name: Install ffmpeg
         run: brew install ffmpeg
       - name: Build and test
