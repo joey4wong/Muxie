@@ -31,6 +31,7 @@ final class ProgressSeen: @unchecked Sendable {
         progressParsing(c)
         mp4Planning(c)
         spaceAndLayout(c)
+        wmvImport(c)
         translations(c)
         try mp4Export(c)
         print("\n\(c.passed) checks passed, \(c.failed.count) failed.")
@@ -167,6 +168,18 @@ final class ProgressSeen: @unchecked Sendable {
         let broken = table.filter { specifiers($0.key) != specifiers($0.value) }.map(\.key)
         c.check(table.count > 150 && broken.isEmpty, "Chinese strings parse and keep format specifiers \(broken)")
         c.check(table[ExportMode.mp4.label] != nil && TrackFilter.allCases.allSatisfy { table[$0.label] != nil }, "Mode and filter names are translated")
+    }
+
+    static func wmvImport(_ c: Checks) {
+        c.check(WMVImport.isWMV(URL(fileURLWithPath: "/m/a.WMV")) && WMVImport.isWMV(URL(fileURLWithPath: "/m/b.asf")) && !WMVImport.isWMV(URL(fileURLWithPath: "/m/c.wma")), "WMV import accepts .wmv and .asf")
+        let ffmpeg = "  Duration: 01:02:03.50, start: 0.000000, bitrate: 900 kb/s\n  Stream #0:0: Video: wmv3"
+        c.check(WMVImport.parseDuration(ffmpeg) == 3_723_500_000_000 && WMVImport.parseDuration("  Duration: N/A, bitrate: N/A") == nil && WMVImport.parseDuration("no header") == nil, "FFmpeg duration line parses to nanoseconds")
+        let input = URL(fileURLWithPath: "/m/a.wmv"), output = URL(fileURLWithPath: "/t/a.mkv")
+        let full = WMVImport.remuxArguments(input: input, output: output, probe: false)
+        let probe = WMVImport.remuxArguments(input: input, output: output, probe: true)
+        let maps = full.indices.filter { full[$0] == "-map" }.map { full[$0 + 1] }
+        c.check(maps == ["0:V?", "0:a?", "0:s?"] && !full.contains("0") && full.contains("copy") && !full.contains("-t"), "WMV remux copies video (not cover art), audio and subtitles, skipping data streams")
+        c.check(probe.firstIndex(of: "-t").map { probe[$0 + 1] } == String(WMVImport.probeSeconds) && probe.last == output.path && probe.contains("pipe:1"), "Opening a WMV copies only its first seconds, with progress on standard output")
     }
 
     static func spaceAndLayout(_ c: Checks) {

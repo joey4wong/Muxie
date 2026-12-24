@@ -41,6 +41,13 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let wmvStage = wmvModel.sources[0].url
         let wmvProbe = try Engine.identify(wmvStage, engine: engine)
         try check(wmvProbe.tracks.count == 2 && wmvModel.sources[0].container == "Windows Media", "WMV track selection and original display name retained")
+        let probeSeconds = Double(wmvProbe.container.properties?.duration ?? 0) / 1_000_000_000
+        try check(probeSeconds > 0 && probeSeconds <= Double(WMVImport.probeSeconds) + 1, "Opening a WMV copies only its first \(WMVImport.probeSeconds) seconds (got \(probeSeconds))")
+        let wmvMux = run.appendingPathComponent("wmv-mux.mkv")
+        wmvModel.exportMode = .mux
+        await wmvModel.export(to: wmvMux)
+        let wmvMuxSeconds = fm.fileExists(atPath: wmvMux.path) ? Double((try Engine.identify(wmvMux, engine: engine)).container.properties?.duration ?? 0) / 1_000_000_000 : 0
+        try check(wmvMuxSeconds > 14 && !wmvModel.showError, "WMV Mux export copies the whole file, not the opening sample (got \(wmvMuxSeconds) s)")
         let wmvSnapshot = QueueJob.snapshot(sources: wmvModel.sources, tracks: wmvModel.tracks, mode: .compress, output: run.appendingPathComponent("wmv-queued.mp4"))
         try check(wmvSnapshot.sources[0].url == wmvModel.sources[0].originURL && wmvSnapshot.sources[0].originURL == wmvModel.sources[0].originURL, "WMV queued jobs persist the original file rather than a temporary path")
         wmvModel.exportMode = .compress
