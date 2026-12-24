@@ -38,7 +38,11 @@
 "Mux" = "封装";
 "MP4" = "MP4";
 "Compress" = "压缩";
-"Mux: MKV, tracks copied. MP4: lossless remux to MP4. Compress: re-encode to a smaller HEVC MP4." = "封装：输出 MKV，轨道原样拷贝。MP4：无损封装为 MP4。压缩：重新编码为更小的 HEVC MP4。";
+"Mux: tracks copied without re-encoding, into an MKV or an MP4. Compress: re-encode to a smaller HEVC MP4." = "封装：轨道原样拷贝，不重新编码，输出 MKV 或 MP4。压缩：重新编码为更小的 HEVC MP4。";
+"Choose MKV or MP4 to export." = "请选择 MKV 或 MP4 后再导出。";
+"MKV keeps every track. MP4 plays on Apple devices and browsers but cannot carry DTS, TrueHD or picture subtitles." = "MKV 保留所有轨道。MP4 可在 Apple 设备和浏览器上直接播放，但无法容纳 DTS、TrueHD 或图形字幕。";
+"Not in MP4" = "MP4 不支持";
+"MP4 cannot carry this track, so it is left out. Choose MKV to keep it." = "MP4 无法容纳此轨道，导出时会被略去。选择 MKV 可保留它。";
 "All" = "全部";
 "Video" = "视频";
 "Audio" = "音频";

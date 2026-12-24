@@ -126,8 +126,9 @@ struct QueueJob: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
-/// Mux writes MKV with mkvmerge; MP4 copies the same streams into an MP4 without re-encoding (mkvmerge, then FFmpeg);
-/// Compress re-encodes the video to H.265 into an MP4 (HandBrake).
+/// Two modes in the window, Mux and Compress. Mux has two containers the user picks for every file: `.mux` writes MKV with
+/// mkvmerge, `.mp4` copies the same streams into an MP4 without re-encoding (mkvmerge, then FFmpeg). `.compress`
+/// re-encodes the video to H.265 into an MP4 (HandBrake).
 enum ExportMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case mux, mp4, compress
     var id: String { rawValue }
@@ -141,4 +142,10 @@ enum ExportMode: String, CaseIterable, Identifiable, Codable, Sendable {
     }
     var displayLabel: String { L10n.string(label) }
     var fileExtension: String { self == .mux ? "mkv" : "mp4" }
+    /// Mux and MP4 are both a remux (streams copied); they differ only in the container.
+    var isRemux: Bool { self != .compress }
+    /// The top-level switch: Mux (either container) or Compress.
+    var primary: ExportMode { isRemux ? .mux : .compress }
+    /// Name of the container a remux writes, shown in the MKV | MP4 choice under Mux.
+    var containerLabel: String { fileExtension.uppercased() }
 }

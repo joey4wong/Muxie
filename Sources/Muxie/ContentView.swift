@@ -130,8 +130,9 @@ struct ContentView: View {
         return tooNarrow || tooShort
     }
     private var exportControls: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 0) {
             modeSwitch.disabled(model.importing)
+            containerChoice.disabled(model.importing).padding(.top, 12).padding(.bottom, 16)
             Button { model.exportPanel() } label: {
                 Text("Export").font(.system(size: 16, weight: .semibold))
                     .frame(width: 150, height: 42)
@@ -219,11 +220,22 @@ struct ContentView: View {
         }
         .onDrop(of: [UTType.fileURL], isTargeted: $targeted) { providers in handleDrop(providers) }
     }
-    /// One glass capsule holding the available modes; a glass indicator slides between them.
+    /// One glass capsule holding Mux and Compress; a glass indicator slides between them.
     private var modeSwitch: some View {
-        let selection = Binding(get: { model.exportMode }, set: { model.exportMode = $0 })
-        return GlassSegmented(options: model.availableModes, label: \.displayLabel, selection: selection, segmentWidth: 104)
-            .help("Mux: MKV, tracks copied. MP4: lossless remux to MP4. Compress: re-encode to a smaller HEVC MP4.")
+        let selection = Binding(get: { model.exportMode.primary }, set: { model.choosePrimaryMode($0) })
+        return GlassSegmented(options: model.primaryModes, label: \.displayLabel, selection: selection, segmentWidth: 104)
+            .help("Mux: tracks copied without re-encoding, into an MKV or an MP4. Compress: re-encode to a smaller HEVC MP4.")
+    }
+    /// Under Mux: MKV or MP4, picked for every file (nothing is selected until the user picks).
+    /// The row keeps its height in Compress so the Export button does not move.
+    @ViewBuilder private var containerChoice: some View {
+        if model.exportMode.isRemux && !model.muxContainers.isEmpty {
+            let selection = Binding<ExportMode?>(get: { model.muxContainerChosen ? model.exportMode : nil }, set: { if let mode = $0 { model.chooseMuxContainer(mode) } })
+            GlassSegmented(options: model.muxContainers.map { Optional($0) }, labelText: { $0?.containerLabel ?? "" }, selection: selection, segmentWidth: 64, segmentHeight: 20, fontSize: 11)
+                .help(model.needsMuxContainer ? "Choose MKV or MP4 to export." : "MKV keeps every track. MP4 plays on Apple devices and browsers but cannot carry DTS, TrueHD or picture subtitles.")
+        } else {
+            Color.clear.frame(height: 28)
+        }
     }
     private var emptyState: some View {
         VStack(spacing: 24) {
@@ -275,6 +287,7 @@ struct ContentView: View {
     }
     private func trackRow(_ track: MediaTrack, compact: Bool) -> some View {
         let selected = track.id == model.selected
+        let leftOutOfMP4 = model.mp4LeftOutIDs.contains(track.id)
         return HStack(spacing: 11) {
             Toggle("Include \(model.displayName(for: track))", isOn: model.boolBinding(track.id, \.enabled)).labelsHidden().toggleStyle(.checkbox)
             Image(systemName: track.symbol).font(.system(size: 17, weight: .medium))
@@ -286,6 +299,7 @@ struct ContentView: View {
                     Text(track.codec + (track.detail.isEmpty ? "" : " · " + track.detail)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                     if let badge = track.hdrBadge { Text(badge.rawValue).font(.system(size: 9, weight: .semibold)).padding(.horizontal, 5).padding(.vertical, 2).glassEffect(.identity, in: Capsule()) }
                     if track.delayMs != 0 { Text("\(track.delayMs > 0 ? "+" : "")\(track.delayMs) ms").font(.system(size: 9)).foregroundStyle(.secondary) }
+                    if leftOutOfMP4 { Text("Not in MP4").font(.system(size: 9, weight: .semibold)).padding(.horizontal, 5).padding(.vertical, 2).glassEffect(.identity, in: Capsule()).help("MP4 cannot carry this track, so it is left out. Choose MKV to keep it.") }
                 }
             }
             Spacer(minLength: 4)
@@ -295,7 +309,7 @@ struct ContentView: View {
             }
         }.padding(.horizontal, 12).frame(height: WorkspaceLayout.rowHeight).contentShape(RoundedRectangle(cornerRadius: 13))
             .glassEffect(selected ? .regular.tint(accent.opacity(0.22)).interactive() : .regular.interactive(), in: RoundedRectangle(cornerRadius: 13))
-            .opacity(track.enabled || selected ? 1 : 0.72)
+            .opacity((track.enabled && !leftOutOfMP4) || selected ? 1 : 0.72)
             .onTapGesture {
                 model.selected = track.id
                 if compact { showCompactInspector = true }
@@ -365,13 +379,20 @@ struct GlassSegmented<Option: Hashable>: View {
     @Binding var selection: Option
     var segmentWidth: CGFloat = 104
     var segmentHeight: CGFloat = 32
+    var fontSize: CGFloat = 13
     init(options: [Option], label: KeyPath<Option, String>, selection: Binding<Option>, segmentWidth: CGFloat = 104, segmentHeight: CGFloat = 32) {
         self.options = options; self.label = { $0[keyPath: label] }; self._selection = selection
         self.segmentWidth = segmentWidth; self.segmentHeight = segmentHeight
     }
+    init(options: [Option], labelText: @escaping (Option) -> String, selection: Binding<Option>, segmentWidth: CGFloat = 104, segmentHeight: CGFloat = 32, fontSize: CGFloat = 13) {
+        self.options = options; self.label = labelText; self._selection = selection
+        self.segmentWidth = segmentWidth; self.segmentHeight = segmentHeight; self.fontSize = fontSize
+    }
     private let inset: CGFloat = 4
     var body: some View {
-        let index = CGFloat(options.firstIndex(of: selection) ?? 0)
+        // No indicator when the selection is none of the options (a choice not made yet).
+        let found = options.firstIndex(of: selection)
+        let index = CGFloat(found ?? 0)
         GlassEffectContainer(spacing: 0) {
             ZStack(alignment: .leading) {
                 Capsule().fill(.clear)
@@ -381,6 +402,7 @@ struct GlassSegmented<Option: Hashable>: View {
                     .frame(width: segmentWidth, height: segmentHeight)
                     .glassEffect(.clear.interactive(), in: Capsule())
                     .offset(x: inset + index * segmentWidth)
+                    .opacity(found == nil ? 0 : 1)
             }
         }
         // Labels sit outside the glass container so the lens never refracts or fades them.
@@ -389,7 +411,7 @@ struct GlassSegmented<Option: Hashable>: View {
                 ForEach(options, id: \.self) { option in
                     Button { withAnimation(.spring(duration: 0.4, bounce: 0.28)) { selection = option } } label: {
                         Text(label(option))
-                            .font(.system(size: 13, weight: selection == option ? .semibold : .regular))
+                            .font(.system(size: fontSize, weight: selection == option ? .semibold : .regular))
                             .foregroundStyle(selection == option ? Color.primary : Color.secondary)
                             .frame(width: segmentWidth, height: segmentHeight)
                             .contentShape(Capsule())

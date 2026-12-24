@@ -84,7 +84,14 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let model = AppModel()
         await model.importFiles([video])
         try check(model.sources.count == 1 && model.tracks.count == 2, "MP4 import & video/audio identification")
-        try check(model.enabled.map(\.kind.rawValue) == ["video", "audio"] && model.selected == nil && model.canExport, "Opened video auto-checks its video and best audio with no focused row")
+        try check(model.enabled.map(\.kind.rawValue) == ["video", "audio"] && model.selected == nil, "Opened video auto-checks its video and best audio with no focused row")
+        try check(model.primaryModes == [.mux, .compress] && model.muxContainers == [.mux, .mp4] && model.needsMuxContainer && !model.canExport, "Mux asks for MKV or MP4 before Export is enabled")
+        model.chooseMuxContainer(.mp4)
+        try check(model.exportMode == .mp4 && model.canExport, "Picking MP4 under Mux enables Export")
+        model.choosePrimaryMode(.compress); model.choosePrimaryMode(.mux)
+        try check(model.exportMode == .mux && model.needsMuxContainer && !model.canExport, "Back from Compress, Mux asks for the container again")
+        model.chooseMuxContainer(.mux)
+        try check(model.exportMode == .mux && model.canExport, "Picking MKV under Mux enables Export")
         try check(model.tracks.map { model.displayName(for: $0) } == ["Video", "Audio"] && model.tracks.allSatisfy { $0.name.isEmpty }, "Unnamed tracks use generic labels without writing metadata")
         for track in model.tracks { model.boolBinding(track.id, \.enabled).wrappedValue = true }
         let sizing = AppModel(); sizing.sources = model.sources; sizing.workspaceScreenHeight = 800
@@ -172,8 +179,8 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let compressModel = AppModel()
         await compressModel.importFiles([video, fixture.appendingPathComponent("English.srt")])
         for track in compressModel.tracks { compressModel.boolBinding(track.id, \.enabled).wrappedValue = true }
-        try check(compressModel.compressEligible && compressModel.canExport, "Compress is available for an H.264 source")
-        compressModel.exportMode = .compress
+        compressModel.choosePrimaryMode(.compress)
+        try check(compressModel.compressEligible && compressModel.exportMode == .compress && compressModel.canExport, "Compress is available for an H.264 source")
         let compressedURL = run.appendingPathComponent("H.265 compress.mp4")
         await compressModel.export(to: compressedURL)
         if !fm.fileExists(atPath: compressedURL.path) { throw MuxError.message("Compress failed: " + (compressModel.error ?? "no error reported")) }
@@ -292,7 +299,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         await mp4Model.importFiles([fixture.appendingPathComponent("ac3-51.mkv"), fixture.appendingPathComponent("English.srt")])
         for track in mp4Model.tracks { mp4Model.boolBinding(track.id, \.enabled).wrappedValue = true }
         try check(mp4Model.availableModes == [.mux, .mp4, .compress], "MP4 is offered for an H.264 source")
-        mp4Model.exportMode = .mp4
+        mp4Model.chooseMuxContainer(.mp4)
         try check(mp4Model.canExport, "MP4 export is available with the bundled FFmpeg")
         let mp4URL = run.appendingPathComponent("lossless 无损.mp4")
         await mp4Model.export(to: mp4URL)
@@ -316,6 +323,7 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let mpeg2Model = AppModel()
         await mpeg2Model.importFiles([fixture.appendingPathComponent("named-stereo.mkv")])
         try check(!mpeg2Model.mp4Eligible && !mpeg2Model.availableModes.contains(.mp4), "MP4 is not offered for MPEG-2 video")
+        try check(mpeg2Model.muxContainers.isEmpty && !mpeg2Model.needsMuxContainer, "MPEG-2 video: Mux is MKV only, with no container to pick")
         try check(
             CompressSettings.audioBitrateKbps(channelCount: 1) == 96
                 && CompressSettings.audioBitrateKbps(channelCount: 2) == 192
