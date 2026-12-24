@@ -179,8 +179,8 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let compressModel = AppModel()
         await compressModel.importFiles([video, fixture.appendingPathComponent("English.srt")])
         for track in compressModel.tracks { compressModel.boolBinding(track.id, \.enabled).wrappedValue = true }
-        try check(compressModel.compressEligible && compressModel.canExport, "Compress is available for an H.264 source")
-        compressModel.exportMode = .compress
+        compressModel.choosePrimaryMode(.compress)
+        try check(compressModel.compressEligible && compressModel.exportMode == .compress && compressModel.canExport, "Compress is available for an H.264 source")
         let compressedURL = run.appendingPathComponent("H.265 compress.mp4")
         await compressModel.export(to: compressedURL)
         if !fm.fileExists(atPath: compressedURL.path) { throw MuxError.message("Compress failed: " + (compressModel.error ?? "no error reported")) }
