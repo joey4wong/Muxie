@@ -176,6 +176,7 @@ final class ProgressSeen: @unchecked Sendable {
         c.check(ExportSpace.requiredBytes(mode: .compress, plan: plan) == 17_000_000 && ExportSpace.requiredBytes(mode: .compress, plan: plan, compressTarget: 1_000_000) == 10_000_000 + 1_050_000 + 2_000_000, "Space: Compress uses the target size when one is set")
         c.check(WorkspaceLayout.inspectorHeight(kind: .video) == 238 && WorkspaceLayout.inspectorHeight(kind: .audio) == 346 && WorkspaceLayout.inspectorHeight(kind: .subtitles) == 378, "Inspector heights unchanged")
         c.check(ExportMode.allCases.map(\.fileExtension) == ["mkv", "mp4", "mp4"] && ExportMode.mp4.label == "MP4", "Export modes and file types")
+        c.check(ExportMode.allCases.map(\.primary) == [.mux, .mux, .compress] && ExportMode.mux.containerLabel == "MKV" && ExportMode.mp4.containerLabel == "MP4", "MKV and MP4 are both Mux; Compress stands alone")
     }
 
     /// A real MP4 export with mkvmerge and FFmpeg, when both are available.

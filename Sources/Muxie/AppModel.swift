@@ -23,6 +23,9 @@ import UniformTypeIdentifiers
     var trackPage = 0
     var workspaceScreenHeight: CGFloat = 900
     var exportMode: ExportMode = .mux
+    /// Whether the user has picked MKV or MP4 for Mux. Not remembered: every file (and every switch back from Compress)
+    /// starts with no container, and Export waits for the choice.
+    var muxContainerChosen = false
     var compressEligible = true
     var queueJobs: [QueueJob] = []
     var queueResumePending = false
@@ -44,9 +47,31 @@ import UniformTypeIdentifiers
     var compressProfile: CompressProfile { CompressProfile(height: checkedVideo?.pixelHeight ?? 1080, width: checkedVideo?.pixelWidth) }
     /// MP4 copies the video as it is, so it needs a codec MP4 carries (H.264, HEVC or AV1).
     var mp4Eligible: Bool { checkedVideo.map { MP4Remux.videoSupported(codec: $0.codec) } ?? true }
-    /// Modes shown in the switch above the Export button.
+    /// Every mode the current tracks allow (Mux as MKV or MP4, and Compress).
     var availableModes: [ExportMode] {
         [.mux] + (mp4Eligible ? [.mp4] : []) + (compressEligible ? [.compress] : [])
+    }
+    /// The switch above the Export button: Mux and, when the video allows it, Compress.
+    var primaryModes: [ExportMode] { [.mux] + (compressEligible ? [.compress] : []) }
+    /// The container choice under Mux; offered only when the video can go into an MP4 (otherwise Mux is MKV).
+    var muxContainers: [ExportMode] { mp4Eligible ? [.mux, .mp4] : [] }
+    /// Mux waits for MKV or MP4 to be picked; with MKV as the only container there is nothing to pick.
+    var needsMuxContainer: Bool { exportMode.isRemux && !muxContainers.isEmpty && !muxContainerChosen }
+    /// Top-level switch: picking Mux again (from Compress) asks for the container afresh.
+    func choosePrimaryMode(_ mode: ExportMode) {
+        guard mode.primary != exportMode.primary else { return }
+        exportMode = mode.primary
+        muxContainerChosen = false
+    }
+    func chooseMuxContainer(_ mode: ExportMode) {
+        guard mode.isRemux, availableModes.contains(mode) else { return }
+        exportMode = mode
+        muxContainerChosen = true
+    }
+    /// Checked tracks an MP4 export would leave out, marked in the track list before exporting.
+    var mp4LeftOutIDs: Set<UUID> {
+        guard exportMode == .mp4 else { return [] }
+        return Set(ExportPlan(sources: sources, tracks: tracks).mp4LeftOut.map(\.id))
     }
     var active: MediaTrack? { tracks.first { $0.id == selected } }
     var enabled: [MediaTrack] { tracks.filter(\.enabled) }
@@ -57,6 +82,7 @@ import UniformTypeIdentifiers
     var queueActivityActive: Bool { runningQueueJob != nil }
     var canExport: Bool {
         guard !importing, Engine.executable != nil, checkedVideo != nil else { return false }
+        if needsMuxContainer { return false }
         switch exportMode {
         case .mux: return true
         case .mp4: return mp4Eligible && Engine.ffmpegExecutable != nil
@@ -172,6 +198,7 @@ import UniformTypeIdentifiers
         }
         importing = false
         exportMode = .mux
+        muxContainerChosen = false
         refreshCompressEligibility()
         if !failures.isEmpty { fail(failures.joined(separator: "\n\n")) }
     }
@@ -201,7 +228,7 @@ import UniformTypeIdentifiers
         } else {
             compressEligible = true
         }
-        if !availableModes.contains(exportMode) { exportMode = .mux }
+        if !availableModes.contains(exportMode) { exportMode = .mux; muxContainerChosen = false }
     }
     func hdrCompressWarning() -> String? {
         guard exportMode == .compress else { return nil }
@@ -261,7 +288,7 @@ import UniformTypeIdentifiers
         detachAllISO()
         WMVImport.removeImports(sources)
         sources = []; tracks = []; selected = nil; completed = nil; warning = nil; filter = .all; trackPage = 0
-        exportMode = .mux; compressEligible = true; compressQuality = CompressQuality()
+        exportMode = .mux; muxContainerChosen = false; compressEligible = true; compressQuality = CompressQuality()
     }
     func prepareForQuit() {
         QueuePersistence.saveForTermination(jobs: queueJobs, hold: queueHoldFlag, resumePending: queueResumePending)
