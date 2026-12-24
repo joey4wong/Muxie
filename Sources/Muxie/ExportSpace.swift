@@ -32,7 +32,7 @@ enum ExportSpace {
     }
 
     static func spaceErrorMessage(required: Int64, available: Int64) -> String {
-        L10n.format("This export needs about %@ free on this disk; %@ is available.", BluRayISO.bytesDescription(required), BluRayISO.bytesDescription(available))
+        String(format: "This export needs about %@ free on this disk; %@ is available.", BluRayISO.bytesDescription(required), BluRayISO.bytesDescription(available))
     }
 
     static func verifySpace(mode: ExportMode, plan: ExportPlan, destination: URL, compressTarget: Int64? = nil) throws {

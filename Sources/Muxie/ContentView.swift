@@ -223,7 +223,7 @@ struct ContentView: View {
     /// One glass capsule holding Mux and Compress; a glass indicator slides between them.
     private var modeSwitch: some View {
         let selection = Binding(get: { model.exportMode.primary }, set: { model.choosePrimaryMode($0) })
-        return GlassSegmented(options: model.primaryModes, label: \.displayLabel, selection: selection, segmentWidth: 104)
+        return GlassSegmented(options: model.primaryModes, label: \.label, selection: selection, segmentWidth: 104)
             .help("Mux: tracks copied without re-encoding, into an MKV or an MP4. Compress: re-encode to a smaller HEVC MP4.")
     }
     /// Under Mux: MKV or MP4, picked for every file (nothing is selected until the user picks).
@@ -332,7 +332,7 @@ struct ContentView: View {
                     Text("Language").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                     Picker("Language", selection: model.binding(track.id, \.language)) {
                         let languages = [("und", "Unspecified"), ("en", "English"), ("zh", "Chinese"), ("zh-Hans", "Chinese (Simplified)"), ("zh-Hant", "Chinese (Traditional)"), ("yue", "Cantonese"), ("ja", "Japanese"), ("ko", "Korean"), ("fr", "French"), ("de", "German"), ("es", "Spanish"), ("it", "Italian"), ("pt", "Portuguese"), ("ru", "Russian")]
-                        ForEach(languages, id: \.0) { item in Text(LocalizedStringKey(item.1)).tag(item.0) }
+                        ForEach(languages, id: \.0) { item in Text(item.1).tag(item.0) }
                         if !languages.contains(where: { $0.0 == track.language }) { Text(track.language).tag(track.language) }
                     }.labelsHidden().pickerStyle(.menu).controlSize(.regular).frame(maxWidth: .infinity, alignment: .leading)
                 }

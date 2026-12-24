@@ -66,9 +66,9 @@ enum Preferences {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .dark: return L10n.string("Dark")
-            case .light: return L10n.string("Light")
-            case .system: return L10n.string("Use System Setting")
+            case .dark: return "Dark"
+            case .light: return "Light"
+            case .system: return "Use System Setting"
             }
         }
     }

@@ -92,7 +92,7 @@ enum VideoHDR {
     static func compressExportWarning(dolbyVisionProfiles: [Int]) -> String? {
         var lines: [String] = []
         if dolbyVisionProfiles.contains(7) {
-            lines.append(L10n.string("This video is Dolby Vision Profile 7 (UHD Blu-ray). Compress converts it to Profile 8.1 and drops the enhancement layer."))
+            lines.append("This video is Dolby Vision Profile 7 (UHD Blu-ray). Compress converts it to Profile 8.1 and drops the enhancement layer.")
         }
         return lines.isEmpty ? nil : lines.joined(separator: "\n\n")
     }

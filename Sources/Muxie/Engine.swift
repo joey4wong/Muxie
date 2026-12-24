@@ -295,19 +295,19 @@ enum Engine {
     }
     static func identify(_ url: URL, engine: URL, job: RunningJob = RunningJob()) throws -> Probe {
         let result = try job.run(engine: engine, arguments: ["--ui-language", "en_US", "-J", url.path])
-        guard result.0 <= 1 else { throw MuxError.message(L10n.format("Cannot read %@:", url.lastPathComponent) + "\n" + String(decoding: result.1, as: UTF8.self)) }
+        guard result.0 <= 1 else { throw MuxError.message(String(format: "Cannot read %@:", url.lastPathComponent) + "\n" + String(decoding: result.1, as: UTF8.self)) }
         let probe = try JSONDecoder().decode(Probe.self, from: result.1)
-        guard probe.container.recognized && probe.container.supported else { throw MuxError.message(L10n.format("Unsupported file: %@", url.lastPathComponent)) }
+        guard probe.container.recognized && probe.container.supported else { throw MuxError.message(String(format: "Unsupported file: %@", url.lastPathComponent)) }
         return probe
     }
     /// Checks shared by every export: the output is new, is not one of the sources, and its disk has room.
     static func checkOutput(_ output: URL, mode: ExportMode, plan: ExportPlan, compressTarget: Int64? = nil) throws {
         let target = output.standardizedFileURL.resolvingSymlinksInPath()
         guard !plan.sources.contains(where: { $0.url.standardizedFileURL.resolvingSymlinksInPath() == target }) else {
-            throw MuxError.message(L10n.string("The output cannot be a source file. Choose a different name."))
+            throw MuxError.message("The output cannot be a source file. Choose a different name.")
         }
         guard !FileManager.default.fileExists(atPath: output.path) else {
-            throw MuxError.message(L10n.string("The output already exists. Choose a different name."))
+            throw MuxError.message("The output already exists. Choose a different name.")
         }
         try ExportSpace.verifySpace(mode: mode, plan: plan, destination: output.deletingLastPathComponent(), compressTarget: compressTarget)
     }
@@ -323,13 +323,13 @@ enum Engine {
     /// Reads back an output's tracks against the plan, in order: the count, each track's kind plus whatever `matches`
     /// adds, and the language (of video tracks too only when `checkVideoLanguage`). Throws on the first difference.
     static func verifyTracks(_ actual: [Probe.Track], expected: [MediaTrack], checkVideoLanguage: Bool, matches: (Probe.Track, MediaTrack) -> Bool = { _, _ in true }) throws {
-        guard actual.count == expected.count else { throw MuxError.message(L10n.string("Output track count verification failed. No output was saved.")) }
+        guard actual.count == expected.count else { throw MuxError.message("Output track count verification failed. No output was saved.") }
         for (track, wanted) in zip(actual, expected) {
             guard track.kind == wanted.kind, matches(track, wanted) else {
-                throw MuxError.message(L10n.string("Output track verification failed. No output was saved."))
+                throw MuxError.message("Output track verification failed. No output was saved.")
             }
             guard (!checkVideoLanguage && wanted.kind == .video) || LanguageTag.matches(wanted: wanted.language, ietf: track.properties.language_ietf, legacy: track.properties.language) else {
-                throw MuxError.message(L10n.string("Output track language verification failed. No output was saved."))
+                throw MuxError.message("Output track language verification failed. No output was saved.")
             }
         }
     }

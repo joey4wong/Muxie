@@ -19,7 +19,6 @@ Source: https://github.com/joey4wong/Muxie
 - **Export queue.** Queue several exports and watch their progress at the top of the main window.
 - **Safe by design.** Originals are never modified and existing files are never overwritten. Muxie prevents idle system sleep while exporting. No decryption or DRM handling.
 - **Settings.** **Muxie > Settings…** sets the group tag at the end of suggested file names (default `Joey`, empty to leave it off), the subtitle languages checked automatically on import (default `en, zh`), and the appearance (dark, light or the system setting).
-- **English and Simplified Chinese.** The interface follows the macOS language.
 - **Updates.** **Muxie > Check for Updates…** (manual only).
 
 ## How to use

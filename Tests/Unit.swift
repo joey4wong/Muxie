@@ -32,7 +32,7 @@ final class ProgressSeen: @unchecked Sendable {
         mp4Planning(c)
         spaceAndLayout(c)
         wmvImport(c)
-        translations(c)
+        englishOnly(c)
         try mp4Export(c)
         print("\n\(c.passed) checks passed, \(c.failed.count) failed.")
         if !c.failed.isEmpty { print("Failed:\n" + c.failed.joined(separator: "\n")); exit(1) }
@@ -152,22 +152,12 @@ final class ProgressSeen: @unchecked Sendable {
         c.check(!avcArgs.contains("-tag:v"), "H.264 keeps its avc1 tag")
     }
 
-    /// Every translation keeps its key's format specifiers (a missing %@ or %lld crashes String(format:)).
-    static func translations(_ c: Checks) {
+    /// The interface is English only: no translation tables and no other declared localizations.
+    static func englishOnly(_ c: Checks) {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let file = root.appendingPathComponent("Support/zh-Hans.lproj/Localizable.strings")
-        guard let data = try? Data(contentsOf: file),
-              let table = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String] else {
-            c.check(false, "Chinese strings file parses"); return
-        }
-        func specifiers(_ text: String) -> [String] {
-            let regex = try! NSRegularExpression(pattern: #"%(?:\d\$)?(@|lld)"#)
-            let range = NSRange(text.startIndex..., in: text)
-            return regex.matches(in: text, range: range).map { (text as NSString).substring(with: $0.range(at: 1)) }.sorted()
-        }
-        let broken = table.filter { specifiers($0.key) != specifiers($0.value) }.map(\.key)
-        c.check(table.count > 150 && broken.isEmpty, "Chinese strings parse and keep format specifiers \(broken)")
-        c.check(table[ExportMode.mp4.label] != nil && TrackFilter.allCases.allSatisfy { table[$0.label] != nil }, "Mode and filter names are translated")
+        let support = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Support").path)) ?? []
+        let plist = (try? Data(contentsOf: root.appendingPathComponent("Support/Info.plist"))).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+        c.check(!support.isEmpty && !support.contains(where: { $0.hasSuffix(".lproj") }) && plist?["CFBundleLocalizations"] as? [String] == ["en"], "English-only interface: no .lproj tables, only en declared")
     }
 
     static func wmvImport(_ c: Checks) {

@@ -13,7 +13,7 @@ enum CompressEncoder: String, CaseIterable, Identifiable, Codable, Sendable {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey) }
     }
     var label: String { self == .hardware ? "Hardware (Apple VideoToolbox)" : "Software (x265)" }
-    var technology: String { L10n.string(self == .hardware ? "H.265 hardware acceleration (Apple)" : "x265 software encoding") }
+    var technology: String { self == .hardware ? "H.265 hardware acceleration (Apple)" : "x265 software encoding" }
     var shortLabel: String { self == .hardware ? "Fast" : "Best" }
     var detail: String {
         self == .hardware
@@ -94,9 +94,9 @@ enum CompressRateMode: String, Codable, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .standard: return L10n.string("Standard")
-        case .quality: return L10n.string("Quality")
-        case .targetSize: return L10n.string("Target Size")
+        case .standard: return "Standard"
+        case .quality: return "Quality"
+        case .targetSize: return "Target Size"
         }
     }
 }
@@ -304,7 +304,7 @@ extension Engine {
         staging.forEach(TempFileRegistry.register)
         defer { staging.forEach(TempFileRegistry.discard) }
         guard plan.orderedTracks.contains(where: { $0.kind == .video }) else {
-            throw MuxError.message(L10n.string("Compress needs at least one enabled video track."))
+            throw MuxError.message("Compress needs at least one enabled video track.")
         }
         let remuxResult = try job.run(engine: mkvmerge, arguments: plan.handbrakeInputArguments(output: remuxStaging)) { progress($0.scaled(discShare, 0.10, phase: .prepare)) }
         guard remuxResult.0 <= 1 else { throw MuxError.message(String(decoding: remuxResult.1, as: UTF8.self)) }
@@ -323,10 +323,10 @@ extension Engine {
         var videoBitrate: Int? = nil
         if quality.mode == .targetSize {
             let seconds = Double(remuxProbe.container.properties?.duration ?? 0) / 1_000_000_000
-            guard seconds > 0 else { throw MuxError.message(L10n.string("The running time of this video cannot be read, so a target size cannot be used. Choose Standard or Quality.")) }
+            guard seconds > 0 else { throw MuxError.message("The running time of this video cannot be read, so a target size cannot be used. Choose Standard or Quality.") }
             let allAudioChannels = plan.orderedTracks.filter { $0.kind == .audio }.map { $0.audioChannels ?? 2 }
             guard let kbps = targetVideoBitrateKbps(targetBytes: quality.targetBytes, seconds: seconds, audioChannels: allAudioChannels) else {
-                throw MuxError.message(L10n.string("The target size is too small for this video's running time. Choose a larger size."))
+                throw MuxError.message("The target size is too small for this video's running time. Choose a larger size.")
             }
             videoBitrate = kbps
         }
@@ -343,47 +343,47 @@ extension Engine {
         if job.cancelled { throw CancellationError() }
         guard fm.fileExists(atPath: encodeStaging.path) else {
             let tail = hbLog.components(separatedBy: .newlines).suffix(6).joined(separator: "\n")
-            throw MuxError.message(L10n.string("HandBrake did not produce an output file.") + "\n" + tail)
+            throw MuxError.message("HandBrake did not produce an output file." + "\n" + tail)
         }
         let encodedProbe = try identify(encodeStaging, engine: mkvmerge, job: job)
         // The MP4 boxes that mkvmerge does not report (hvcC, HDR mastering, Dolby Vision) are read from these bytes once.
         let encodedEnds = fileEnds(encodeStaging)
         let dolbyVisionNote = try dolbyVisionNote(source: plan.orderedTracks.first(where: { $0.kind == .video })?.dolbyVisionProfile, encoded: VideoHDR.dolbyVisionProfile(containerBytes: encodedEnds))
         guard let video = encodedProbe.tracks.first(where: { $0.kind == .video }) else {
-            throw MuxError.message(L10n.string("Compressed output has no video track."))
+            throw MuxError.message("Compressed output has no video track.")
         }
         guard CodecName.isHEVC(video.codec) else {
-            throw MuxError.message(L10n.string("Compressed output video codec verification failed."))
+            throw MuxError.message("Compressed output video codec verification failed.")
         }
         guard hevcBitDepth(fromCodecPrivate: video.properties.codec_private_data ?? mp4HEVCConfigurationHex(in: encodedEnds)) == 10 else {
-            throw MuxError.message(L10n.string("Compressed output is not 10-bit."))
+            throw MuxError.message("Compressed output is not 10-bit.")
         }
         if let height = video.pixelHeight, height > profile.maxHeight {
-            throw MuxError.message(L10n.string("Compressed output exceeds the target resolution."))
+            throw MuxError.message("Compressed output exceeds the target resolution.")
         }
         let audioTracks = encodedProbe.tracks.filter { $0.kind == .audio }
         let wantedEncodeAudio = plan.orderedTracks.contains { $0.kind == .audio && plan.audioNeedsEncode($0) }
         guard !wantedEncodeAudio || !audioTracks.isEmpty, audioTracks.allSatisfy({ CodecName.isAAC($0.codec) }) else {
-            throw MuxError.message(L10n.string("Compressed output audio codec verification failed."))
+            throw MuxError.message("Compressed output audio codec verification failed.")
         }
         if !sourceAudioChannels.isEmpty {
             let channelsOK = audioTracks.count == sourceAudioChannels.count && zip(audioTracks, sourceAudioChannels).allSatisfy { actual, source in
                 (actual.properties.audio_channels ?? 0) == CompressSettings.encodedChannelCount(sourceChannels: source)
             }
             guard channelsOK else {
-                throw MuxError.message(L10n.string("Compressed output audio channel layout verification failed."))
+                throw MuxError.message("Compressed output audio channel layout verification failed.")
             }
         }
         if let transfer = hdrSource, transfer == 16 || transfer == 18,
            video.properties.color_transfer_characteristics != transfer {
-            throw MuxError.message(L10n.string("Compressed output lost the HDR transfer characteristics."))
+            throw MuxError.message("Compressed output lost the HDR transfer characteristics.")
         }
         var notes: [String] = []
         if let discNote { notes.append(discNote) }
         let hadMastering = sourceVideo?.properties.max_luminance != nil || sourceVideo?.properties.max_content_light != nil
         let keptMastering = video.properties.max_luminance != nil || video.properties.max_content_light != nil || mp4HasHDRMastering(in: encodedEnds)
         if hdrSource == 16, hadMastering, !keptMastering {
-            notes.append(L10n.string("The HDR10 mastering metadata (mastering display and MaxCLL) was not kept. Players fall back to default brightness mapping."))
+            notes.append("The HDR10 mastering metadata (mastering display and MaxCLL) was not kept. Players fall back to default brightness mapping.")
         }
         // The video codec and every audio codec were checked above; this checks the order, kinds and languages.
         let outputTracks = encodedProbe.tracks.filter { $0.kind != nil }
@@ -395,16 +395,16 @@ extension Engine {
             let actualName = actual.properties.track_name ?? ""
             if wanted.kind != .video, !wanted.name.isEmpty, actualName != wanted.name {
                 if actualName.isEmpty {
-                    notes.append(L10n.format("The name \"%@\" was not kept for output track %lld. The track is still in the MP4.", wanted.name, index + 1))
+                    notes.append(String(format: "The name \"%@\" was not kept for output track %lld. The track is still in the MP4.", wanted.name, index + 1))
                 } else {
-                    notes.append(L10n.format("Output track %lld was renamed from \"%@\" to \"%@\". The track is still in the MP4.", index + 1, wanted.name, actualName))
+                    notes.append(String(format: "Output track %lld was renamed from \"%@\" to \"%@\". The track is still in the MP4.", index + 1, wanted.name, actualName))
                 }
             }
         }
         let dropped = plan.droppedPictureSubtitles
         if !dropped.isEmpty {
             let codecs = Set(dropped.map(\.codec)).sorted().joined(separator: ", ")
-            notes.append(L10n.format("Picture subtitles left out (%lld, %@): MP4 can only carry text subtitles such as SRT. Use Mux to keep them in an MKV.", dropped.count, codecs))
+            notes.append(String(format: "Picture subtitles left out (%lld, %@): MP4 can only carry text subtitles such as SRT. Use Mux to keep them in an MKV.", dropped.count, codecs))
         }
         if let dolbyVisionNote { notes.append(dolbyVisionNote) }
         // HandBrake marks the default subtitle as forced and drops the real forced flags. A flag is not worth losing a
@@ -421,7 +421,7 @@ extension Engine {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                notes.append(L10n.string("The forced flags of the subtitles could not be corrected. The subtitles are still in the MP4."))
+                notes.append("The forced flags of the subtitles could not be corrected. The subtitles are still in the MP4.")
             }
         }
         if job.cancelled { throw CancellationError() }
@@ -434,9 +434,9 @@ extension Engine {
     static func dolbyVisionNote(source: Int?, encoded: Int?) throws -> String? {
         guard let source, encoded == nil else { return nil }
         if source == 5 {
-            throw MuxError.message(L10n.string("Dolby Vision Profile 5 was not kept, so the colours would be wrong. No output was saved. Use Mux for this video."))
+            throw MuxError.message("Dolby Vision Profile 5 was not kept, so the colours would be wrong. No output was saved. Use Mux for this video.")
         }
-        return L10n.format("Dolby Vision (Profile %lld) was not kept. The file plays as HDR10.", source)
+        return String(format: "Dolby Vision (Profile %lld) was not kept. The file plays as HDR10.", source)
     }
 
     /// Overall fraction done across HandBrake passes ("task 1 of 2" is the first pass of a two-pass encode).
