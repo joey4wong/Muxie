@@ -70,11 +70,7 @@ extension ExportPlan {
     /// The tracks of an MP4 export, in output order: the first checked video, then the checked audio MP4 can carry
     /// with the default track first (MP4 players start with the first audio track), then the checked text subtitles.
     var mp4Tracks: [MediaTrack] {
-        let ordered = orderedTracks.filter(MP4Remux.supports)
-        let video = ordered.filter { $0.kind == .video }.prefix(1)
-        let audio = ordered.filter { $0.kind == .audio }
-        let subtitles = ordered.filter { $0.kind == .subtitles }
-        return Array(video) + audio.filter(\.isDefault) + audio.filter { !$0.isDefault } + subtitles
+        playerOrder(orderedTracks.filter(MP4Remux.supports))
     }
     /// Checked tracks an MP4 cannot take (shown as a note after the export).
     var mp4LeftOut: [MediaTrack] {

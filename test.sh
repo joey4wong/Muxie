@@ -43,6 +43,12 @@ done
 # AC-3 5.1 source: a non-AAC track that Compress must re-encode.
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=24' -f lavfi -i 'sine=frequency=300:sample_rate=48000' -t 3 \
   -filter_complex '[1:a]aformat=sample_fmts=fltp:channel_layouts=5.1[a]' -map 0:v -map '[a]' -c:v libx264 -pix_fmt yuv420p -c:a ac3 "$T/ac3-51.mkv"
+# AC-3 5.0: HandBrake has no 5.0 AAC layout and writes 5.1.
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=24' -f lavfi -i 'sine=frequency=300:sample_rate=48000' -t 2 \
+  -filter_complex '[1:a]aformat=sample_fmts=fltp:channel_layouts=5.0[a]' -map 0:v -map '[a]' -c:v libx264 -pix_fmt yuv420p -c:a ac3 "$T/ac3-50.mkv"
+# MP4 with a timed text (tx3g) subtitle.
+"$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=24' -f lavfi -i 'sine=frequency=300:sample_rate=48000' -i "$T/English.srt" -t 4 \
+  -map 0:v -map 1:a -map 2:s -c:v libx264 -pix_fmt yuv420p -c:a aac -c:s mov_text -metadata:s:s:0 language=eng "$T/timed-text.mp4"
 # Named AC-3 stereo reproduces the late MP4 verification failure if the title is lost.
 "$FFMPEG" -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=24' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 2 \
   -c:v mpeg2video -c:a ac3 -ac 2 -metadata:s:a:0 title=Stereo -metadata:s:a:0 language=jpn "$T/named-stereo.mkv"

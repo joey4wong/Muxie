@@ -116,8 +116,8 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         for page in 0..<sizing.pageCount { sizing.trackPage = page; pageIDs += sizing.pagedTracks.map(\.id) }
         try check(sizing.reservesPagination && Set(pageIDs).count == 24 && pageIDs.count == 24 && sizing.minimumContentHeight + WorkspaceLayout.chromeAllowance <= sizing.workspaceScreenHeight, "Screen-overflow uses complete non-scrolling pages without losing tracks")
         let remux = run.appendingPathComponent("MP4 转 MKV.mkv")
-        await model.export(to: remux)
-        try check(model.completed == remux && !model.showError, "MP4 to MKV export & track validation")
+        let remuxed = await model.export(to: remux)
+        try check(remuxed?.state == .done && !model.showError, "MP4 to MKV export & track validation")
         await model.importFiles([fixture.appendingPathComponent("国语音轨.m4a"), fixture.appendingPathComponent("简体中文.srt"), fixture.appendingPathComponent("English.srt")])
         try check(model.sources.count == 4 && model.tracks.count == 5, "Add separate audio & SRT subtitles")
         let additionalIDs = Set(model.sources.dropFirst().map(\.id))
@@ -358,22 +358,22 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         setenv("MUXIE_APP_SUPPORT", registryDir.path, 1)
         let stalePartial = registryDir.appendingPathComponent(".muxie-remux-deadbeef.partial.mkv")
         try Data(repeating: 1, count: 32).write(to: stalePartial)
-        TempFileRegistry.replaceAll([TempFileRecord(path: stalePartial.path, pid: 2_000_000_001)])
+        TempFileRegistry.save([TempFileRecord(path: stalePartial.path, pid: 2_000_000_001)])
         TempFileRegistry.cleanupStale()
         try check(!fm.fileExists(atPath: stalePartial.path) && TempFileRegistry.load().isEmpty, "Stale temp registry entry removes matching partial when PID is dead")
         let livePartial = registryDir.appendingPathComponent(".muxie-compress-live.partial.mkv")
         try Data(repeating: 2, count: 16).write(to: livePartial)
-        TempFileRegistry.replaceAll([TempFileRecord(path: livePartial.path, pid: ProcessInfo.processInfo.processIdentifier)])
+        TempFileRegistry.save([TempFileRecord(path: livePartial.path, pid: ProcessInfo.processInfo.processIdentifier)])
         TempFileRegistry.cleanupStale()
         try check(fm.fileExists(atPath: livePartial.path) && TempFileRegistry.load().count == 1, "Live PID temp entry is not removed")
         let otherFile = registryDir.appendingPathComponent("not-managed.mkv")
         try Data("x".utf8).write(to: otherFile)
-        TempFileRegistry.replaceAll([TempFileRecord(path: otherFile.path, pid: 2_000_000_002)])
+        TempFileRegistry.save([TempFileRecord(path: otherFile.path, pid: 2_000_000_002)])
         TempFileRegistry.cleanupStale()
         try check(fm.fileExists(atPath: otherFile.path), "Non-matching temp file name is never deleted")
         try? fm.removeItem(at: livePartial)
         try? fm.removeItem(at: otherFile)
-        TempFileRegistry.replaceAll([])
+        TempFileRegistry.save([])
         let dualAudioModel = AppModel()
         await dualAudioModel.importFiles([fixture.appendingPathComponent("dual-audio.mp4")])
         for track in dualAudioModel.tracks { dualAudioModel.boolBinding(track.id, \.enabled).wrappedValue = true }
@@ -412,6 +412,27 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         if !fm.fileExists(atPath: ac3Out.path) { throw MuxError.message("AC-3 compress failed: " + (ac3Model.error ?? "no error reported")) }
         let ac3Audio = try Engine.identify(ac3Out, engine: engine).tracks.filter { $0.kind == .audio }
         try check(ac3Audio.count == 1 && ac3Audio[0].codec.uppercased().contains("AAC") && ac3Audio[0].properties.audio_channels == 6, "AC-3 5.1 source is re-encoded to AAC 5.1")
+        // 5.0 has no AAC layout in HandBrake and comes out as 5.1; that is not a reason to throw the encode away.
+        let surroundModel = AppModel()
+        await surroundModel.importFiles([fixture.appendingPathComponent("ac3-50.mkv")])
+        surroundModel.exportMode = .compress
+        let surroundOut = run.appendingPathComponent("ac3 5.0 compress.mp4")
+        await surroundModel.export(to: surroundOut)
+        if !fm.fileExists(atPath: surroundOut.path) { throw MuxError.message("AC-3 5.0 compress failed: " + (surroundModel.error ?? "no error reported")) }
+        let surroundAudio = try Engine.identify(surroundOut, engine: engine).tracks.filter { $0.kind == .audio }
+        try check(surroundModel.tracks.first { $0.kind == .audio }?.audioChannels == 5 && surroundAudio.count == 1 && surroundAudio[0].properties.audio_channels == 6, "AC-3 5.0 source compresses to AAC 5.1")
+        // MP4 timed text becomes SRT in an MKV.
+        let timedText = AppModel()
+        await timedText.importFiles([fixture.appendingPathComponent("timed-text.mp4")])
+        for track in timedText.tracks { timedText.boolBinding(track.id, \.enabled).wrappedValue = true }
+        let timedOut = run.appendingPathComponent("timed text.mkv")
+        await timedText.export(to: timedOut)
+        try check(fm.fileExists(atPath: timedOut.path) && (try Engine.identify(timedOut, engine: engine)).tracks.last?.codec.contains("SubRip") == true, "MP4 timed text goes into an MKV as SRT (\(timedText.error ?? ""))")
+        // Adding tracks keeps the chosen mode.
+        let keepsMode = AppModel()
+        await keepsMode.importFiles([video]); keepsMode.choosePrimaryMode(.compress)
+        await keepsMode.importFiles([fixture.appendingPathComponent("English.srt")])
+        try check(keepsMode.exportMode == .compress && keepsMode.sources.count == 2, "Adding a subtitle keeps Compress selected")
         // A delay on a re-encoded track must survive Compress (it is applied in the remux that feeds HandBrake).
         let delayModel = AppModel()
         await delayModel.importFiles([fixture.appendingPathComponent("ac3-51.mkv")])
@@ -511,11 +532,54 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try Data("existing".utf8).write(to: failPath)
         let failQueue = AppModel()
         await failQueue.importFiles([video])
+        try fm.removeItem(at: failPath)
         enqueueEnabled(failQueue, output: failPath)
+        try Data("existing".utf8).write(to: failPath) // Appears after the job was queued, before it starts.
         await failQueue.importFiles([video])
         enqueueEnabled(failQueue, output: run.appendingPathComponent("queue-continue.mkv"))
         await failQueue.waitForQueueIdle()
         try check(failQueue.queueJobs.contains { if case .failed = $0.state { return true }; return false } && fm.fileExists(atPath: run.appendingPathComponent("queue-continue.mkv").path), "A failed queued job does not block the next job")
+        // An existing file is refused while the project is still open; older failures are not reported again.
+        failQueue.showError = false
+        await failQueue.importFiles([video])
+        enqueueEnabled(failQueue, output: failPath)
+        try check(failQueue.showError && !failQueue.sources.isEmpty && (try Data(contentsOf: failPath)) == Data("existing".utf8), "An existing output is refused without closing the project")
+        failQueue.showError = false
+        enqueueEnabled(failQueue, output: run.appendingPathComponent("queue-after-failure.mkv"))
+        await failQueue.waitForQueueIdle()
+        try await Task.sleep(nanoseconds: 700_000_000)
+        try check(!failQueue.showError && failQueue.queueJobs.filter { $0.state == .done }.count == 2, "A later success does not report an older failure again")
+        let relaunched = AppModel(); relaunched.restorePersistedQueue()
+        try check(relaunched.queueJobs.count == failQueue.queueJobs.count && !relaunched.showError && !relaunched.queueResumePending, "Finished jobs restored at launch raise no alert")
+        try await Task.sleep(nanoseconds: 700_000_000) // Let the last delayed save land: these models share one queue file.
+        // Quitting stops the running job, starts no other one and saves both; a job saved as running (quit or crash) comes back waiting.
+        let quitting = AppModel()
+        let longVideo = fixture.appendingPathComponent("hdr10-4k.mkv")
+        for name in ["quit-1.mp4", "quit-2.mp4"] {
+            await quitting.importFiles([longVideo])
+            quitting.exportMode = .compress
+            quitting.enqueueExport(to: run.appendingPathComponent(name))
+        }
+        var readyToQuit = false
+        quitting.onReadyToQuit = { readyToQuit = true }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let mustWait = quitting.prepareForQuit()
+        for _ in 0..<100 where !readyToQuit { try await Task.sleep(nanoseconds: 100_000_000) }
+        try check(mustWait && readyToQuit && quitting.activeQueueTasks == 0 && quitting.queueJobs[1].state == .queued, "Quitting stops the running export and does not start the next one")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        let resumed = AppModel(); resumed.restorePersistedQueue()
+        try check(resumed.queueResumePending && resumed.queueJobs.map(\.state) == [.queued, .queued] && resumed.queueJobs[0].interruptedNote != nil && resumed.activeQueueTasks == 0, "Exports stopped by quitting wait for Continue Queue at the next launch")
+        resumed.continuePersistedQueue()
+        await resumed.waitForQueueIdle()
+        try check(resumed.queueJobs.allSatisfy { $0.state == .done } && !resumed.queueResumePending, "Continue Queue runs the saved exports")
+        QueuePersistence.save(jobs: [QueueJob(id: UUID(), sources: [], tracks: [], mode: .mux, output: run.appendingPathComponent("crashed.mkv"), state: .running(progress: 0.4), warning: nil)], hold: false, resumePending: false)
+        let crashed = AppModel(); crashed.restorePersistedQueue()
+        try check(crashed.queueJobs.first?.state == .queued && crashed.queueResumePending, "A job that was running during a crash is not shown as running")
+        QueuePersistence.clear()
+        let row = failQueue.queueJobs[0]
+        func rowIn(_ state: QueueJobState) -> QueueJob { var copy = QueueJob(id: UUID(), sources: [], tracks: [], mode: .mux, output: row.output, state: state, warning: nil); copy.state = state; return copy }
+        let rows = [rowIn(.done), rowIn(.done), rowIn(.cancelled), rowIn(.running(progress: 0.1)), rowIn(.queued)]
+        try check(AppModel.shortList(rows).map(\.id) == [rows[2], rows[3], rows[4]].map(\.id), "The short job list always shows the running export")
         let snap = AppModel()
         await snap.importFiles([video, fixture.appendingPathComponent("国语音轨.m4a")])
         for track in snap.tracks { snap.boolBinding(track.id, \.enabled).wrappedValue = true }

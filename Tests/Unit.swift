@@ -25,12 +25,14 @@ final class ProgressSeen: @unchecked Sendable {
     static func main() throws {
         let c = Checks()
         languageAndTracks(c)
+        syncDrift(c)
         releaseNames(c)
         compressRules(c)
         forcedFlags(c)
         progressParsing(c)
         mp4Planning(c)
         spaceAndLayout(c)
+        try leftovers(c)
         wmvImport(c)
         englishOnly(c)
         try mp4Export(c)
@@ -64,9 +66,19 @@ final class ProgressSeen: @unchecked Sendable {
         c.check(TrackKind.allCases.map(\.rawValue) == ["video", "audio", "subtitles"] && TrackKind.audio.label == "Audio", "Track kind names")
     }
 
+    static func syncDrift(_ c: Checks) {
+        func pair(_ text: String) -> [Int]? { SyncDrift(text).map { [$0.numerator, $0.denominator] } }
+        c.check(pair("25/24") == [25, 24] && pair("25/23.976") == [25_000, 23_976] && pair(" 23.976 / 25 ") == [23_976, 25_000] && pair("24000/1001") == [24_000, 1_001], "Drift accepts whole and decimal frame rates")
+        c.check(["", "25", "25/", "25/23.", "25/0", "a/b", "25/24/23", "-25/24", "1e3/2"].allSatisfy { SyncDrift($0) == nil }, "Drift ignores text that is not a ratio")
+    }
+
     static func fails<T>(_ body: () throws -> T) -> Bool { do { _ = try body(); return false } catch { return true } }
 
     static func compressRules(_ c: Checks) {
+        c.check(CompressProfile(height: 1072, width: 2560) == .qhd && CompressProfile(height: 1080, width: 2048) == .hd && CompressProfile.hd.maxWidth == 2048 && CompressProfile(height: 1080) == .hd, "Wide pictures are not scaled down to 1920")
+        c.check([3, 4, 5].allSatisfy { CompressSettings.acceptsOutputChannels(6, sourceChannels: $0, copied: false) } && CompressSettings.acceptsOutputChannels(2, sourceChannels: 3, copied: false)
+                && !CompressSettings.acceptsOutputChannels(1, sourceChannels: 5, copied: false) && !CompressSettings.acceptsOutputChannels(6, sourceChannels: 5, copied: true) && CompressSettings.acceptsOutputChannels(5, sourceChannels: 5, copied: true)
+                && !CompressSettings.acceptsOutputChannels(2, sourceChannels: 6, copied: false) && CompressSettings.acceptsOutputChannels(6, sourceChannels: 8, copied: false), "Output channel counts: 3.0 to 5.0 may become 5.1 or stereo, others must match")
         c.check(CompressProfile(height: 1080, width: 1920) == .hd && CompressProfile(height: 1440, width: 2560) == .qhd && CompressProfile(height: 1392, width: 3840) == .uhd && CompressProfile(height: 1440) == .uhd && CompressProfile(height: 2160, width: 4096) == .uhd, "Compress profiles: 1080p, 1440p, wide 4K, unknown width, DCI 4K")
         c.check(CompressProfile.qhd.rf == 22 && CompressProfile.qhd.quality == 63 && CompressProfile.uhd.maxWidth == 4096, "1440p has its own quality; DCI 4K keeps its width")
         c.check(CompressSettings.audioName("", sourceChannels: 8) == "5.1" && CompressSettings.audioName("", sourceChannels: 2) == "Stereo" && CompressSettings.audioName("", sourceChannels: 1) == "Mono" && CompressSettings.audioName("Director", sourceChannels: 6) == "Director", "Unnamed audio is named after its output layout")
@@ -93,7 +105,32 @@ final class ProgressSeen: @unchecked Sendable {
         c.check(fails { try MP4ForcedFlags.edit(moov: moov, forced: [true]) }, "A subtitle count mismatch is refused")
     }
 
+    static func leftovers(_ c: Checks) throws {
+        // macOS reuses disk numbers: only a device that still holds the recorded image may be ejected.
+        let info: [String: Any] = ["images": [
+            ["image-path": "/films/a.iso", "system-entities": [["dev-entry": "/dev/disk4", "mount-point": "/Volumes/A"]]],
+            ["image-path": "/films/other.dmg", "system-entities": [["dev-entry": "/dev/disk5"], ["dev-entry": "/dev/disk5s1"]]]]]
+        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        let records = [(device: "/dev/disk4", isoPath: "/films/a.iso"), (device: "/dev/disk5", isoPath: "/films/b.iso"), (device: "/dev/disk6", isoPath: "/films/c.iso")]
+        c.check(BluRayISO.attachedDevices(records, hdiutilInfo: plist) == ["/dev/disk4"] && BluRayISO.attachedDevices(records, hdiutilInfo: Data()).isEmpty, "Only devices still holding the recorded disc image are ejected")
+        let previous = ProcessInfo.processInfo.environment["MUXIE_APP_SUPPORT"]
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("muxie-unit-\(UUID().uuidString)")
+        setenv("MUXIE_APP_SUPPORT", folder.path, 1)
+        defer {
+            if let previous { setenv("MUXIE_APP_SUPPORT", previous, 1) } else { unsetenv("MUXIE_APP_SUPPORT") }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let away = TempFileRecord(path: "/Volumes/Muxie not connected/Muxie temp - film (ABC).partial.mp4", pid: 2_000_000_001)
+        TempFileRegistry.save([away, TempFileRecord(path: folder.path + "/Muxie temp - gone (DEF).partial.mp4", pid: 2_000_000_001)])
+        TempFileRegistry.cleanupStale()
+        c.check(TempFileRegistry.load() == [away], "Leftovers on a disconnected disk are remembered, deleted files forgotten")
+        QueuePersistence.save(jobs: [], hold: false, resumePending: false)
+        c.check(QueuePersistence.load() == nil, "An empty queue leaves no saved file")
+    }
+
     static func releaseNames(_ c: Checks) {
+        func resolution(_ width: Int, _ height: Int) -> String { ReleaseName(baseName: "Film.1999", videoHeight: height, videoWidth: width, hdr: nil, hasAudio: true, encoder: .software, group: "").resolution }
+        c.check(resolution(1280, 720) == "720p" && resolution(1280, 536) == "720p" && resolution(960, 720) == "720p" && resolution(1920, 800) == "1080p" && resolution(1440, 1080) == "1080p" && resolution(720, 576) == "576p" && resolution(2560, 1072) == "1440p", "Release name: 720p and letterboxed pictures get their own class")
         var name = ReleaseName(baseName: "The.Film.1968.1080p.BluRay.x264", videoHeight: 1080, hdr: nil, hasAudio: true, encoder: .software, group: "Joey")
         c.check(name.fileName == "The.Film.1968.1080p.BluRay.x265.10bit.AAC.Joey.mp4", "Release name: title, year, resolution, source, codec, group")
         name.group = ""

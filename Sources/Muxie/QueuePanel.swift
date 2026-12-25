@@ -44,7 +44,7 @@ struct QueueStripView: View {
                     .padding(.horizontal, 2)
                 }
                 VStack(spacing: rowSpacing) {
-                    ForEach(Array(model.queueJobs.prefix(3))) { job in queueRow(job) }
+                    ForEach(AppModel.shortList(model.queueJobs)) { job in queueRow(job) }
                 }
             }
             .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)

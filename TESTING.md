@@ -1,3 +1,15 @@
+# Verification: queue, quit, Compress audio and disc image fixes (2026-12-25)
+
+Environment: Apple Silicon Mac, Xcode 27, mkvmerge 103.0, HandBrakeCLI 1.11.2 and FFmpeg 8.1.4 as bundled.
+- `test.sh`: 159 integration and 69 unit checks. New ones: AC-3 5.0 to AAC, MP4 timed text into MKV, quitting with exports queued,
+  a queue saved as running, no repeated failure alerts, existing outputs refused with the project still open, one disc image used twice,
+  reused disk numbers, leftovers on a disconnected disk, decimal drift, 720p and wide release names.
+- In the app: a queue saved as running by 1.21.0 came back with Continue Queue; quitting during Compress ended the app within seconds,
+  started no other export and left no temporary files. The quit alert's button was bypassed in a test build for this; the alert itself was not clicked.
+- Drift 25/23.976 typed in the inspector is kept as 25000/23976 (60 s became 62.56 s).
+
+Not tested: a real 5.0 film, a real Blu-ray image, and a restart after a crash with an image mounted.
+
 # Verification: lossless MP4, Observation refactor, settings, zh-Hans (2026-12-16)
 
 Linux (Ubuntu 24.04, Swift 6.2.1, mkvmerge v82, system ffmpeg 6.1.1):

@@ -296,10 +296,16 @@ extension DVDFixture {
         try check(model.sources.count == 1 && model.sources[0].dvd != nil && model.tracks.map(\.kind.rawValue) == ["video", "audio", "audio", "subtitles", "subtitles"], "DVD ISO opens through a mount: IFO title, audio and subtitle tracks (\(model.error ?? ""))")
         for i in model.tracks.indices { model.tracks[i].enabled = model.tracks[i].kind != .subtitles || model.tracks[i].language == "en" }
         let out = run.appendingPathComponent("mounted dvd.mkv")
-        await model.export(to: out)
+        let exported = await model.export(to: out)
         let probe = try Engine.identify(out, engine: Engine.executable!)
-        try check(model.completed == out && probe.tracks.map(\.type) == ["video", "audio", "audio", "subtitles"] && model.isoMounts.isEmpty, "DVD ISO export through the app model writes the title and detaches (\(model.error ?? ""))")
+        try check(exported?.state == .done && probe.tracks.map(\.type) == ["video", "audio", "audio", "subtitles"] && model.isoMounts.isEmpty, "DVD ISO export through the app model writes the title and detaches (\(model.error ?? ""))")
         model.reset()
+        // Both uses of one image share its device: the first to finish must not eject it.
+        let first = try BluRayISO.attach(iso: iso), second = try BluRayISO.attach(iso: iso)
+        BluRayISO.detach(first)
+        let stillThere = fm.fileExists(atPath: second.mountPoint.appendingPathComponent("VIDEO_TS").path)
+        BluRayISO.detach(second)
+        try check(first.device == second.device && stillThere && !fm.fileExists(atPath: second.mountPoint.appendingPathComponent("VIDEO_TS").path), "A disc image used twice is ejected only after its last use")
     }
 }
 extension DVDFixture {

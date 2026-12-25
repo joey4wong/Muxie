@@ -52,6 +52,32 @@ enum CodecName {
     static func isAAC(_ codec: String) -> Bool { codec.uppercased().contains("AAC") }
 }
 
+/// A drift correction as mkvmerge takes it: timestamps are multiplied by numerator / denominator.
+struct SyncDrift: Equatable, Sendable {
+    var numerator: Int
+    var denominator: Int
+
+    /// Reads "25/24" or frame rates with decimals such as "25/23.976" (kept exactly, as 25000/23976).
+    init?(_ text: String) {
+        let sides = text.split(separator: "/", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard sides.count == 2, let left = Self.scaled(sides[0]), let right = Self.scaled(sides[1]) else { return nil }
+        let places = max(left.places, right.places)
+        numerator = left.digits * Self.power(places - left.places)
+        denominator = right.digits * Self.power(places - right.places)
+    }
+
+    /// "23.976" as (23976, 3): the digits without the point, and how many follow it. Nil unless it is a positive number.
+    private static func scaled(_ text: String) -> (digits: Int, places: Int)? {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= 2, let whole = parts.first, !whole.isEmpty, whole.count <= 6 else { return nil }
+        let fraction = parts.count == 2 ? parts[1] : ""
+        guard parts.count == 1 || (1...6).contains(fraction.count), (whole + fraction).allSatisfy({ ("0"..."9").contains($0) }),
+              let digits = Int(whole + fraction), digits > 0 else { return nil }
+        return (digits, fraction.count)
+    }
+    private static func power(_ n: Int) -> Int { (0..<n).reduce(1) { value, _ in value * 10 } }
+}
+
 extension MediaTrack {
     /// A track as mkvmerge reports it. `fileDVProfile` is the Dolby Vision profile read from the file's container
     /// records, `mp4HEVCConfiguration` the hvcC box of an MP4 (mkvmerge prints no codec private data for MP4).

@@ -15,51 +15,28 @@ struct PersistedQueueJob: Codable, Equatable {
 }
 
 enum QueuePersistence {
-    private static let fileName = "queue.json"
-
-    static var supportDirectory: URL {
-        if let override = ProcessInfo.processInfo.environment["MUXIE_APP_SUPPORT"] {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("Muxie", isDirectory: true)
-    }
-
-    static var fileURL: URL { supportDirectory.appendingPathComponent(fileName) }
+    static var fileURL: URL { TempFileRegistry.supportDirectory.appendingPathComponent("queue.json") }
 
     static func save(jobs: [QueueJob], hold: Bool, resumePending: Bool) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
-        let persisted = PersistedQueue(jobs: jobs.map { PersistedQueueJob(job: $0, wasInterrupted: false) }, hold: hold, resumePending: resumePending)
+        guard !jobs.isEmpty else { clear(); return }
+        try? FileManager.default.createDirectory(at: TempFileRegistry.supportDirectory, withIntermediateDirectories: true)
+        let persisted = PersistedQueue(jobs: jobs.map { PersistedQueueJob(job: $0, wasInterrupted: $0.isRunning || $0.isPaused) }, hold: hold, resumePending: resumePending)
         guard let data = try? JSONEncoder().encode(persisted) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 
-    /// Snapshots running or paused jobs as queued for relaunch.
-    static func saveForTermination(jobs: [QueueJob], hold: Bool, resumePending: Bool) {
-        let normalized = jobs.map { job -> PersistedQueueJob in
-            var copy = job
-            let interrupted: Bool
-            switch job.state {
-            case .running, .paused:
-                interrupted = true
-                copy.state = .queued
-                copy.progressPhase = nil
-                copy.progressFPS = nil
-                copy.progressETA = nil
-            default:
-                interrupted = false
-            }
-            return PersistedQueueJob(job: copy, wasInterrupted: interrupted)
-        }
-        let persisted = PersistedQueue(jobs: normalized, hold: hold || normalized.contains(where: \.wasInterrupted), resumePending: resumePending || normalized.contains(where: \.wasInterrupted))
-        guard let data = try? JSONEncoder().encode(persisted) else { return }
-        try? data.write(to: fileURL, options: .atomic)
-    }
-
+    /// The saved queue. A job saved as running or paused was cut off by a quit or a crash: no process is behind it any
+    /// more, so it comes back as a waiting job marked as interrupted.
     static func load() -> PersistedQueue? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
-        return try? JSONDecoder().decode(PersistedQueue.self, from: data)
+        guard let data = try? Data(contentsOf: fileURL), var queue = try? JSONDecoder().decode(PersistedQueue.self, from: data) else { return nil }
+        for index in queue.jobs.indices where queue.jobs[index].job.isRunning || queue.jobs[index].job.isPaused {
+            queue.jobs[index].wasInterrupted = true
+            queue.jobs[index].job.state = .queued
+            queue.jobs[index].job.progressPhase = nil
+            queue.jobs[index].job.progressFPS = nil
+            queue.jobs[index].job.progressETA = nil
+        }
+        return queue
     }
 
     static func clear() { try? FileManager.default.removeItem(at: fileURL) }

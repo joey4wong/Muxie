@@ -25,9 +25,50 @@ enum BluRayISO {
     private static let persistenceKey = "isoMounts"
     private static let fm = FileManager.default
 
+    /// Disc images are shared: attaching one that is already attached returns the same device, so each device counts its
+    /// users and is ejected when the last one is done. The lock also covers the saved records.
+    private static let mountLock = NSLock()
+    private static var mountUsers: [String: Int] = [:]
+
+    /// Ejects images left attached by a crash.
     static func recoverStaleMounts() {
-        for record in storedRecords() { detachDevice(record.device) }
-        saveRecords([])
+        mountLock.lock(); defer { mountLock.unlock() }
+        let records = storedRecords().filter { mountUsers[$0.device] == nil }
+        guard !records.isEmpty, let info = try? runHdiutil(["info", "-plist"]) else { return }
+        let stale = attachedDevices(records.map { ($0.device, $0.isoPath) }, hdiutilInfo: info)
+        for record in records {
+            if stale.contains(record.device) { ejectDevice(record.device) } else { forget(device: record.device) }
+        }
+    }
+
+    /// The devices that still hold the image they were recorded with. macOS reuses disk numbers, so after a restart the
+    /// recorded one can belong to another disk, which must be left alone.
+    static func attachedDevices(_ records: [(device: String, isoPath: String)], hdiutilInfo: Data) -> Set<String> {
+        guard let root = try? PropertyListSerialization.propertyList(from: hdiutilInfo, format: nil) as? [String: Any],
+              let images = root["images"] as? [[String: Any]] else { return [] }
+        func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+        var imagePaths: [String: String] = [:]
+        for image in images {
+            guard let path = image["image-path"] as? String, let entities = image["system-entities"] as? [[String: Any]] else { continue }
+            for device in entities.compactMap({ $0["dev-entry"] as? String }) { imagePaths[device] = resolved(path) }
+        }
+        return Set(records.filter { imagePaths[$0.device] == resolved($0.isoPath) }.map(\.device))
+    }
+
+    private static func mountImage(_ iso: URL) throws -> (device: String, mountPoint: URL) {
+        mountLock.lock(); defer { mountLock.unlock() }
+        let data = try runHdiutil(["attach", "-readonly", "-nobrowse", "-noverify", "-plist", iso.path])
+        let attached = try parseAttachOutput(data, isoName: iso.lastPathComponent)
+        mountUsers[attached.device, default: 0] += 1
+        saveRecords(storedRecords().filter { $0.device != attached.device } + [Persisted(device: attached.device, isoPath: iso.path)])
+        return attached
+    }
+
+    private static func release(_ device: String) {
+        mountLock.lock(); defer { mountLock.unlock() }
+        if let users = mountUsers[device], users > 1 { mountUsers[device] = users - 1; return }
+        mountUsers[device] = nil
+        ejectDevice(device)
     }
 
     /// Picks the largest `.mpls` file in `BDMV/PLAYLIST` (main-feature heuristic). Exposed for unit tests.
@@ -91,10 +132,7 @@ enum BluRayISO {
     }
 
     static func attach(iso: URL) throws -> BluRayMount {
-        let data = try runHdiutil(["attach", "-readonly", "-nobrowse", "-noverify", "-plist", iso.path])
-        let attached = try parseAttachOutput(data, isoName: iso.lastPathComponent)
-        let device = attached.device
-        let mountPoint = attached.mountPoint
+        let (device, mountPoint) = try mountImage(iso)
         let layout = classifyVolume(at: mountPoint)
         let clips: [URL]
         var dvd: DVDTitlePlan?
@@ -118,19 +156,15 @@ enum BluRayISO {
             }
         } catch {
             if let probeFolder { try? fm.removeItem(at: probeFolder) }
-            detachDevice(device)
+            release(device)
             throw error
         }
         if let dvd {
-            let mount = BluRayMount(isoURL: iso, mountPoint: mountPoint, device: device, mediaURL: clips[0], inputBytes: dvd.bytes, isDVD: true, dvd: dvd, probeFolder: probeFolder)
-            remember(mount)
-            return mount
+            return BluRayMount(isoURL: iso, mountPoint: mountPoint, device: device, mediaURL: clips[0], inputBytes: dvd.bytes, isDVD: true, dvd: dvd, probeFolder: probeFolder)
         }
         let clipBytes = clips.reduce(Int64(0)) { $0 + fileBytes($1) }
         let isoBytes = (try? iso.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        let mount = BluRayMount(isoURL: iso, mountPoint: mountPoint, device: device, mediaURL: clips[0], extraParts: Array(clips.dropFirst()), inputBytes: clipBytes > 0 ? clipBytes : isoBytes, isDVD: layout == .dvd)
-        remember(mount)
-        return mount
+        return BluRayMount(isoURL: iso, mountPoint: mountPoint, device: device, mediaURL: clips[0], extraParts: Array(clips.dropFirst()), inputBytes: clipBytes > 0 ? clipBytes : isoBytes)
     }
 
     private static func fileBytes(_ url: URL) -> Int64 {
@@ -172,7 +206,7 @@ enum BluRayISO {
         let wholeDisk = devices.min(by: { $0.count < $1.count })
         let mountPath = entities.compactMap { $0["mount-point"] as? String }.first
         guard let wholeDisk, let mountPath else {
-            if let wholeDisk { detachDevice(wholeDisk) }
+            if let wholeDisk, mountUsers[wholeDisk] == nil { ejectDevice(wholeDisk) }
             throw MuxError.message(String(format: "Could not mount %@.", isoName))
         }
         return (wholeDisk, URL(fileURLWithPath: mountPath, isDirectory: true))
@@ -180,8 +214,7 @@ enum BluRayISO {
 
     static func detach(_ mount: BluRayMount) {
         if let folder = mount.probeFolder { try? fm.removeItem(at: folder) }
-        detachDevice(mount.device)
-        forget(device: mount.device)
+        release(mount.device)
     }
 
     private enum VolumeKind { case bluRay, dvd, unknown }
@@ -233,14 +266,13 @@ enum BluRayISO {
         return output
     }
 
-    private static func detachDevice(_ device: String) {
+    private static func ejectDevice(_ device: String) {
         _ = try? runHdiutil(["detach", device, "-force"])
         forget(device: device)
     }
 
     private struct Persisted: Codable {
         var device: String
-        var mountPoint: String?
         var isoPath: String
     }
 
@@ -253,12 +285,6 @@ enum BluRayISO {
     private static func saveRecords(_ records: [Persisted]) {
         let data = try? JSONEncoder().encode(records)
         UserDefaults.standard.set(data, forKey: persistenceKey)
-    }
-
-    private static func remember(_ mount: BluRayMount) {
-        var records = storedRecords().filter { $0.device != mount.device }
-        records.append(Persisted(device: mount.device, mountPoint: mount.mountPoint.path, isoPath: mount.isoURL.path))
-        saveRecords(records)
     }
 
     private static func forget(device: String) {

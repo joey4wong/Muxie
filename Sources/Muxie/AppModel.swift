@@ -12,13 +12,9 @@ import UniformTypeIdentifiers
     var tracks: [MediaTrack] = []
     var selected: UUID?
     var importing = false
-    var progress: Double = 0
-    var completed: URL?
-    var warning: String?
     var error: String?
     var showError = false
     var showAbout = false
-    var showQueue = false
     var filter: TrackFilter = .all
     var trackPage = 0
     var workspaceScreenHeight: CGFloat = 900
@@ -30,9 +26,13 @@ import UniformTypeIdentifiers
     var queueJobs: [QueueJob] = []
     var queueResumePending = false
     var compressQuality = CompressQuality()
-    @ObservationIgnored var job: RunningJob?
     @ObservationIgnored var persistQueueTask: Task<Void, Never>?
-    @ObservationIgnored var sessionNotifications = Set<UUID>()
+    /// How the jobs that finished since the last summary ended (done or failed).
+    @ObservationIgnored var finishedStates: [QueueJobState] = []
+    /// The queue as it was when the user quit; nil until then. No job starts once it is set.
+    @ObservationIgnored var jobsAtQuit: [QueueJob]?
+    /// Called when the exports stopped by `prepareForQuit` have ended.
+    @ObservationIgnored var onReadyToQuit: (() -> Void)?
     @ObservationIgnored var isoMounts: [UUID: BluRayMount] = [:]
     /// Per queue job (a paused job keeps its disc mounted while another job runs), then per source.
     @ObservationIgnored var queueISOMounts: [UUID: [UUID: BluRayMount]] = [:]
@@ -76,10 +76,9 @@ import UniformTypeIdentifiers
     var active: MediaTrack? { tracks.first { $0.id == selected } }
     var enabled: [MediaTrack] { tracks.filter(\.enabled) }
     var busy: Bool { importing || queueHasPendingExport }
+    /// Whether a job is running or paused (its task has not ended).
+    var exportsActive: Bool { activeQueueTasks > 0 }
     var queueHasPendingExport: Bool { queueJobs.contains { $0.isPending } }
-    var queueBadgeCount: Int { queueJobs.filter { $0.isPending }.count }
-    var runningQueueJob: QueueJob? { queueJobs.first { $0.isRunning } }
-    var queueActivityActive: Bool { runningQueueJob != nil }
     var canExport: Bool {
         guard !importing, Engine.executable != nil, checkedVideo != nil else { return false }
         if needsMuxContainer { return false }
@@ -89,7 +88,6 @@ import UniformTypeIdentifiers
         case .compress: return compressEligible && Engine.handbrakeExecutable != nil
         }
     }
-    var totalBytes: Int64 { sources.reduce(0) { $0 + $1.byteSize } }
     var filtered: [MediaTrack] { tracks.filter(filter.includes) }
     var tracksPerPage: Int {
         let capacity = WorkspaceLayout.pageCapacity(screenHeight: workspaceScreenHeight)
@@ -121,7 +119,8 @@ import UniformTypeIdentifiers
     func importFiles(_ urls: [URL]) async {
         guard !importing, !urls.isEmpty else { return }
         guard let engine = Engine.executable else { fail("The bundled mkvmerge is missing. Reinstall Muxie."); return }
-        importing = true; completed = nil; warning = nil
+        importing = true
+        let newProject = sources.isEmpty
         var failures: [String] = []
         for url in urls {
             guard url.isFileURL else { continue }
@@ -197,8 +196,8 @@ import UniformTypeIdentifiers
             }
         }
         importing = false
-        exportMode = .mux
-        muxContainerChosen = false
+        // A new video starts in Mux with no container picked; adding tracks keeps what the user chose.
+        if newProject { exportMode = .mux; muxContainerChosen = false }
         refreshCompressEligibility()
         if !failures.isEmpty { fail(failures.joined(separator: "\n\n")) }
     }
@@ -237,7 +236,7 @@ import UniformTypeIdentifiers
     }
     func binding(_ id: UUID, _ keyPath: WritableKeyPath<MediaTrack, String>) -> Binding<String> {
         Binding(get: { self.tracks.first { $0.id == id }?[keyPath: keyPath] ?? "" }, set: { value in
-            if let i = self.tracks.firstIndex(where: { $0.id == id }) { self.tracks[i][keyPath: keyPath] = value; self.completed = nil }
+            if let i = self.tracks.firstIndex(where: { $0.id == id }) { self.tracks[i][keyPath: keyPath] = value }
         })
     }
     func boolBinding(_ id: UUID, _ keyPath: WritableKeyPath<MediaTrack, Bool>) -> Binding<Bool> {
@@ -247,55 +246,26 @@ import UniformTypeIdentifiers
                 let kind = self.tracks[i].kind
                 for index in self.tracks.indices where self.tracks[index].kind == kind { self.tracks[index].isDefault = false }
             }
-            self.tracks[i][keyPath: keyPath] = value; self.completed = nil
+            self.tracks[i][keyPath: keyPath] = value
             if keyPath == \MediaTrack.enabled { self.refreshCompressEligibility() }
         })
     }
     func intBinding(_ id: UUID, _ keyPath: WritableKeyPath<MediaTrack, Int>) -> Binding<Int> {
         Binding(get: { self.tracks.first { $0.id == id }?[keyPath: keyPath] ?? 0 }, set: { value in
-            if let i = self.tracks.firstIndex(where: { $0.id == id }) { self.tracks[i][keyPath: keyPath] = value; self.completed = nil }
+            if let i = self.tracks.firstIndex(where: { $0.id == id }) { self.tracks[i][keyPath: keyPath] = value }
         })
     }
-    func optionalIntBinding(_ id: UUID, numerator: WritableKeyPath<MediaTrack, Int?>, denominator: WritableKeyPath<MediaTrack, Int?>) -> Binding<String> {
-        Binding(get: {
-            guard let track = self.tracks.first(where: { $0.id == id }), let num = track[keyPath: numerator], let den = track[keyPath: denominator], den != 0 else { return "" }
-            return "\(num)/\(den)"
-        }, set: { raw in
-            guard let i = self.tracks.firstIndex(where: { $0.id == id }) else { return }
-            let cleaned = raw.trimmingCharacters(in: .whitespaces)
-            if cleaned.isEmpty {
-                self.tracks[i][keyPath: numerator] = nil
-                self.tracks[i][keyPath: denominator] = nil
-            } else {
-                let parts = cleaned.split(separator: "/").map(String.init)
-                if parts.count == 2, let num = Int(parts[0]), let den = Int(parts[1]), den != 0 {
-                    self.tracks[i][keyPath: numerator] = num
-                    self.tracks[i][keyPath: denominator] = den
-                }
-            }
-            self.completed = nil
-        })
-    }
-    func removeSource(_ source: MediaSource) {
-        guard !importing, source.id != sources.first?.id else { return }
-        tracks.removeAll { $0.sourceID == source.id }; sources.removeAll { $0.id == source.id }
-        if let mount = isoMounts.removeValue(forKey: source.id) { BluRayISO.detach(mount) }
-        WMVImport.removeImports([source])
-        if !tracks.contains(where: { $0.id == selected }) { selected = tracks.first?.id }; completed = nil
+    func setSyncDrift(_ id: UUID, _ drift: SyncDrift?) {
+        guard let i = tracks.firstIndex(where: { $0.id == id }) else { return }
+        tracks[i].syncDriftNumerator = drift?.numerator
+        tracks[i].syncDriftDenominator = drift?.denominator
     }
     func reset() {
         guard !importing else { return }
         detachAllISO()
         WMVImport.removeImports(sources)
-        sources = []; tracks = []; selected = nil; completed = nil; warning = nil; filter = .all; trackPage = 0
+        sources = []; tracks = []; selected = nil; filter = .all; trackPage = 0
         exportMode = .mux; muxContainerChosen = false; compressEligible = true; compressQuality = CompressQuality()
-    }
-    func prepareForQuit() {
-        QueuePersistence.saveForTermination(jobs: queueJobs, hold: queueHoldFlag, resumePending: queueResumePending)
-        queueJobs.removeAll()
-        WMVImport.removeImports(sources)
-        detachAllISO()
-        detachAllQueueISO()
     }
     func exportPanel() {
         guard canExport, let source = sources.first else { return }
@@ -327,26 +297,17 @@ import UniformTypeIdentifiers
             Task { @MainActor in self?.enqueueExport(to: url) }
         }
     }
-    /// Exports now through the export queue and waits for the result, keeping the project open (the window's Export
+    /// Exports now through the export queue and waits for the finished job, keeping the project open (the window's Export
     /// queues the job and starts a new project instead). Integration tests use this, so they run the real queue path.
-    func export(to output: URL) async {
-        guard canExport || (!sources.isEmpty && Engine.executable != nil) else { return }
-        progress = 0; completed = nil; warning = nil
-        guard let id = addQueueJob(to: output) else { return }
+    @discardableResult func export(to output: URL) async -> QueueJob? {
+        guard canExport || (!sources.isEmpty && Engine.executable != nil), let id = addQueueJob(to: output) else { return nil }
         await waitForQueueJob(id)
         // Like the window, leave no disc image mounted after an export (the queue mounted its own copy).
         detachAllISO()
-        guard let index = queueJobs.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = queueJobs.firstIndex(where: { $0.id == id }) else { return nil }
         let finished = queueJobs.remove(at: index)
-        switch finished.state {
-        case .done: progress = 1; completed = output; warning = finished.warning
-        case .failed(let text): progress = 0; fail(text)
-        default: progress = 0
-        }
+        if case .failed(let text) = finished.state { fail(text) }
         schedulePersistedSave()
+        return finished
     }
-    func reveal() { if let url = completed { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
 }
-
-/// Whether exports are running, for the quit confirmation (read from the app delegate, outside SwiftUI).
-final class ExportActivity { static let shared = ExportActivity(); var active = false; var terminating = false; var cancel: (() -> Void)? }

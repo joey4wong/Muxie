@@ -43,7 +43,11 @@ struct ReleaseName {
         switch CompressProfile(height: videoHeight, width: videoWidth) {
         case .uhd: return "4K"
         case .qhd: return "1440p"
-        case .hd: return videoHeight <= 576 ? "\(videoHeight)p" : "1080p"
+        case .hd:
+            // Letterboxed pictures have fewer lines than their class: 1920 × 800 is 1080p, 1280 × 536 is 720p.
+            let width = videoWidth ?? 0
+            if videoHeight > 720 || width > 1280 { return "1080p" }
+            return videoHeight > 576 || width > 1024 ? "720p" : "\(videoHeight)p"
         }
     }
 
