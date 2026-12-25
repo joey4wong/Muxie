@@ -29,16 +29,23 @@ enum TempFileRegistry {
     static func register(_ url: URL) {
         let path = url.standardizedFileURL.path
         guard isManagedPartialFileName(url.lastPathComponent) else { return }
-        var records = load()
-        records.removeAll { $0.path == path }
-        records.append(TempFileRecord(path: path, pid: ProcessInfo.processInfo.processIdentifier))
-        save(records)
+        update { records in
+            records.removeAll { $0.path == path }
+            records.append(TempFileRecord(path: path, pid: ProcessInfo.processInfo.processIdentifier))
+        }
     }
 
     static func unregister(_ url: URL) {
         let path = url.standardizedFileURL.path
+        update { $0.removeAll { $0.path == path } }
+    }
+
+    /// Exports and imports register files from several threads: each change reads and writes the list as one step.
+    private static let lock = NSLock()
+    private static func update(_ change: (inout [TempFileRecord]) -> Void) {
+        lock.lock(); defer { lock.unlock() }
         var records = load()
-        records.removeAll { $0.path == path }
+        change(&records)
         save(records)
     }
 
@@ -57,14 +64,7 @@ enum TempFileRegistry {
     static func save(_ records: [TempFileRecord]) {
         try? fm.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
         guard let data = try? JSONEncoder().encode(records) else { return }
-        let temp = registryURL.appendingPathExtension("new")
-        do {
-            try data.write(to: temp, options: .atomic)
-            if fm.fileExists(atPath: registryURL.path) { try fm.removeItem(at: registryURL) }
-            try fm.moveItem(at: temp, to: registryURL)
-        } catch {
-            try? fm.removeItem(at: temp)
-        }
+        try? data.write(to: registryURL, options: .atomic)
     }
 
     static func isProcessRunning(pid: Int32) -> Bool {
@@ -72,25 +72,26 @@ enum TempFileRegistry {
         return kill(pid, 0) == 0
     }
 
+    /// Deletes files left by a run that did not end normally. Files on a disk that is not connected are kept for later.
     static func cleanupStale() {
-        var kept: [TempFileRecord] = []
-        for record in load() {
-            if isProcessRunning(pid: record.pid) {
-                kept.append(record)
-                continue
-            }
+        var gone = Set<String>()
+        for record in load() where !isProcessRunning(pid: record.pid) {
             let url = URL(fileURLWithPath: record.path)
-            let name = url.lastPathComponent
-            guard fm.fileExists(atPath: record.path) else { continue }
-            guard isManagedPartialFileName(name) else {
-                kept.append(record)
-                continue
+            if fm.fileExists(atPath: record.path) {
+                guard isManagedPartialFileName(url.lastPathComponent) else { continue }
+                try? fm.removeItem(at: url)
+                if !fm.fileExists(atPath: record.path) { gone.insert(record.path) }
+            } else if isVolumeConnected(url) {
+                gone.insert(record.path)
             }
-            try? fm.removeItem(at: url)
-            if fm.fileExists(atPath: record.path) { kept.append(record) }
         }
-        save(kept)
+        update { $0.removeAll { gone.contains($0.path) } }
     }
 
-    static func replaceAll(_ records: [TempFileRecord]) { save(records) }
+    /// False for a path on an external disk (/Volumes/<name>/...) that is not mounted now.
+    static func isVolumeConnected(_ url: URL) -> Bool {
+        let parts = url.pathComponents
+        guard parts.count > 2, parts[1] == "Volumes" else { return true }
+        return fm.fileExists(atPath: "/Volumes/" + parts[2])
+    }
 }

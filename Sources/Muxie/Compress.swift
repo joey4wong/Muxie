@@ -14,22 +14,16 @@ enum CompressEncoder: String, CaseIterable, Identifiable, Codable, Sendable {
     }
     var label: String { self == .hardware ? "Hardware (Apple VideoToolbox)" : "Software (x265)" }
     var technology: String { self == .hardware ? "H.265 hardware acceleration (Apple)" : "x265 software encoding" }
-    var shortLabel: String { self == .hardware ? "Fast" : "Best" }
-    var detail: String {
-        self == .hardware
-            ? "Much faster, cooler and quieter. Files come out larger than x265 at similar quality."
-            : "Slow, but the smallest files and the best detail and film grain."
-    }
     var handbrakeEncoder: String { self == .hardware ? "vt_h265_10bit" : "x265_10bit" }
 }
 
 enum CompressProfile {
     case hd, qhd, uhd
-    /// Wide 4K films can be 1440 lines high or less (3840 × 1392), so 1440p also needs a width of at most 2560.
-    /// An unknown width counts as 4K, which never scales the picture down.
+    /// Wide films have fewer lines than their class (3840 × 1392, 2560 × 1072), so the width counts too.
+    /// Above 1080 lines an unknown width counts as 4K, which never scales the picture down.
     init(height: Int, width: Int? = nil) {
-        if height <= 1080 { self = .hd }
-        else if height <= 1440, let width, width <= 2560 { self = .qhd }
+        if height <= 1080, (width ?? 0) <= CompressProfile.hd.maxWidth { self = .hd }
+        else if height <= 1440, let width, width <= CompressProfile.qhd.maxWidth { self = .qhd }
         else { self = .uhd }
     }
     /// HandBrake VideoToolbox quality (0–100, higher is better); tuned by the owner after real-file tests.
@@ -37,8 +31,8 @@ enum CompressProfile {
     var quality: Int { switch self { case .hd: return 65; case .qhd: return 63; case .uhd: return 60 } }
     /// x265 constant quality (RF, lower is better).
     var rf: Int { switch self { case .hd: return 21; case .qhd: return 22; case .uhd: return 23 } }
-    /// 4096 keeps DCI 4K (4096 × 2160) at its own size.
-    var maxWidth: Int { switch self { case .hd: return 1920; case .qhd: return 2560; case .uhd: return 4096 } }
+    /// 2048 and 4096 keep DCI 2K (2048 × 1080) and DCI 4K (4096 × 2160) at their own size.
+    var maxWidth: Int { switch self { case .hd: return 2048; case .qhd: return 2560; case .uhd: return 4096 } }
     var maxHeight: Int { switch self { case .hd: return 1080; case .qhd: return 1440; case .uhd: return 2160 } }
 }
 
@@ -65,6 +59,13 @@ enum CompressSettings {
         min(max(sourceChannels, 1), maxAACChannels)
     }
 
+    /// Whether an output track's channel count is right for its source. HandBrake has no 3.0, 4.0 or 5.0 AAC layout: it
+    /// writes those as 5.1, and 2.1 as stereo. A copied track keeps its channels.
+    static func acceptsOutputChannels(_ output: Int, sourceChannels: Int, copied: Bool) -> Bool {
+        if !copied && (3...5).contains(sourceChannels) { return output == 2 || output == maxAACChannels }
+        return output == encodedChannelCount(sourceChannels: sourceChannels)
+    }
+
     /// The name of an output audio track: the chosen name, or its channel layout when it has none.
     /// Without a name HandBrake writes "Stereo", even on a 5.1 track.
     static func audioName(_ name: String, sourceChannels: Int) -> String {
@@ -74,7 +75,7 @@ enum CompressSettings {
         case 1: return "Mono"
         case 2: return "Stereo"
         case 6: return "5.1"
-        default: return "\(channels) ch"
+        default: return "Surround"   // 3 to 5 channels: the output layout depends on the source's (see acceptsOutputChannels)
         }
     }
 
@@ -367,8 +368,8 @@ extension Engine {
             throw MuxError.message("Compressed output audio codec verification failed.")
         }
         if !sourceAudioChannels.isEmpty {
-            let channelsOK = audioTracks.count == sourceAudioChannels.count && zip(audioTracks, sourceAudioChannels).allSatisfy { actual, source in
-                (actual.properties.audio_channels ?? 0) == CompressSettings.encodedChannelCount(sourceChannels: source)
+            let channelsOK = audioTracks.count == sourceAudioChannels.count && sourceAudioChannels.indices.allSatisfy { i in
+                CompressSettings.acceptsOutputChannels(audioTracks[i].properties.audio_channels ?? 0, sourceChannels: sourceAudioChannels[i], copied: audioIsCopied(channels: sourceAudioChannels[i], isAAC: sourceAudioIsAAC[i]))
             }
             guard channelsOK else {
                 throw MuxError.message("Compressed output audio channel layout verification failed.")

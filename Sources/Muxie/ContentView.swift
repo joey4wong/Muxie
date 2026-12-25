@@ -143,7 +143,7 @@ struct ContentView: View {
         .frame(height: WorkspaceLayout.exportHeight)
     }
     @ViewBuilder private var activityArea: some View {
-        if model.importing || model.completed != nil { activityBar }
+        if model.importing { importingBar }
         else { Color.clear }
     }
     private func workspace(compact: Bool) -> some View {
@@ -165,7 +165,7 @@ struct ContentView: View {
     }
     private var queueBanner: some View {
         VStack(spacing: 0) {
-            if model.queueResumePending {
+            if model.queueResumePending && model.queueHasPendingExport {
                 HStack(spacing: 10) {
                     Text("Saved export queue is ready.").font(.system(size: 11))
                     Spacer()
@@ -348,28 +348,37 @@ struct ContentView: View {
                             Stepper(value: model.intBinding(track.id, \.delayMs), in: -12_000...12_000, step: 50) { Text("\(track.delayMs)").font(.system(size: 12, design: .monospaced)).frame(width: 64, alignment: .trailing) }
                         }
                         Text("Drift fix (e.g. 25/23.976)").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                        TextField("Optional", text: model.optionalIntBinding(track.id, numerator: \.syncDriftNumerator, denominator: \.syncDriftDenominator)).textFieldStyle(.roundedBorder)
+                        SyncDriftField(track: track).id(track.id)
                     }
                 }
             }
             Spacer(minLength: 0)
         }.padding(18).frame(maxHeight: .infinity, alignment: .topLeading).disabled(model.importing)
     }
-    private var activityBar: some View {
+    private var importingBar: some View {
         HStack(spacing: 12) {
-            if model.importing {
-                ProgressView().controlSize(.small)
-                Text("Importing…").font(.system(size: 11))
-                Spacer()
-            } else if let output = model.completed {
-                Image(systemName: model.warning == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(model.warning == nil ? accent : Color.orange)
-                Text(output.lastPathComponent).font(.system(size: 11)).lineLimit(1)
-                Spacer()
-                if let warning = model.warning { Button("Warnings") { model.fail(warning) }.buttonStyle(NeutralGlassButtonStyle()) }
-                Button("Show in Finder", systemImage: "folder") { model.reveal() }.buttonStyle(NeutralGlassButtonStyle())
-            }
+            ProgressView().controlSize(.small)
+            Text("Importing…").font(.system(size: 11))
+            Spacer()
         }.padding(.horizontal, 16).frame(height: 40)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 15)).padding(.horizontal, 12)
+    }
+}
+/// Keeps the text as typed ("25/23." on the way to "25/23.976") and stores the drift whenever it reads as a ratio.
+/// Text that is not a ratio shows in red and is not used.
+private struct SyncDriftField: View {
+    @Environment(AppModel.self) private var model
+    let track: MediaTrack
+    @State private var text: String
+    init(track: MediaTrack) {
+        self.track = track
+        let stored = track.syncDriftNumerator.flatMap { top in track.syncDriftDenominator.map { "\(top)/\($0)" } }
+        _text = State(initialValue: stored ?? "")
+    }
+    var body: some View {
+        TextField("Optional", text: $text).textFieldStyle(.roundedBorder)
+            .foregroundStyle(text.isEmpty || SyncDrift(text) != nil ? Color.primary : Color.red)
+            .onChange(of: text) { _, typed in model.setSyncDrift(track.id, SyncDrift(typed)) }
     }
 }
 /// Liquid Glass segmented control: a glass track with a clear, interactive glass thumb that slides to the selection.

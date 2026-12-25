@@ -48,7 +48,7 @@ import AppKit
         CommandGroup(replacing: .appInfo) {
             Button("About Muxie") { model.showAbout = true }
             Button("Check for Updates…") { updater.checkForUpdates() }
-                .disabled(!updater.canCheck || model.busy || model.queueHasPendingExport)
+                .disabled(!updater.canCheck || model.busy)
         }
         CommandGroup(replacing: .help) {
             Button("Contact Developer") { NSWorkspace.shared.open(URL(string: "https://github.com/joey4wong/Muxie")!) }
@@ -64,31 +64,33 @@ import AppKit
 }
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private weak var model: AppModel?
-    func bind(_ model: AppModel) { self.model = model }
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    /// Called when the window first appears: the saved queue is restored here, once the model is known.
+    @MainActor func bind(_ model: AppModel) {
+        guard self.model == nil else { return }
+        self.model = model
         BluRayISO.recoverStaleMounts()
+        model.restorePersistedQueue()
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
         Task.detached(priority: .utility) { TempFileRegistry.cleanupStale() }
         Task { @MainActor in
             // Keep the Help menu (it holds Contact Developer) but drop the system search field AppKit adds to it.
             NSApp.helpMenu = nil
-            model?.recoverStaleISOMounts()
-            model?.restorePersistedQueue()
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if ExportActivity.shared.active {
+        guard let model else { return .terminateNow }
+        if model.exportsActive {
             let alert = NSAlert()
             alert.messageText = "Exports in progress"
-            alert.informativeText = "Quit and cancel all queued exports?"
+            alert.informativeText = "If you quit, the exports stop and the queue is saved. Next time, choose Continue Queue to run them; an export that was running starts again from the beginning."
             alert.addButton(withTitle: "Continue Exports")
-            alert.addButton(withTitle: "Cancel and Quit")
+            alert.addButton(withTitle: "Quit")
             if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
-            ExportActivity.shared.cancel?(); ExportActivity.shared.terminating = true
-            return .terminateLater
         }
-        BluRayISO.recoverStaleMounts()
-        return .terminateNow
+        model.onReadyToQuit = { sender.reply(toApplicationShouldTerminate: true) }
+        return model.prepareForQuit() ? .terminateLater : .terminateNow
     }
 }
 

@@ -66,7 +66,6 @@ struct MediaTrack: Identifiable, Equatable, Sendable, Codable {
     var delayMs: Int = 0
     var syncDriftNumerator: Int?
     var syncDriftDenominator: Int?
-    var syncBadge: String? { delayMs == 0 && syncDriftNumerator == nil ? nil : "Sync" }
     var symbol: String { kind.symbol }
     var kindName: String { kind.label }
 }
@@ -83,9 +82,8 @@ struct ExportPlan: Sendable {
     /// Chapters for the output (OGM text), from a DVD title's navigation data.
     var chapterFile: URL? = nil
     var orderedTracks: [MediaTrack] { sources.flatMap { source in tracks.filter { $0.sourceID == source.id && $0.enabled } } }
-    func arguments(output: URL) -> [String] {
-        buildArguments(output: output.path, includeChaptersFromPrimaryWhenEmpty: true)
-    }
+    /// The final MKV of a Mux export: every checked track, with the first source's chapters, tags and attachments.
+    func arguments(output: URL) -> [String] { mkvmergeArguments(output: output, wanted: orderedTracks, keepsExtras: true) }
 
     func audioNeedsEncode(_ track: MediaTrack) -> Bool {
         guard track.kind == .audio else { return false }
@@ -103,12 +101,12 @@ struct ExportPlan: Sendable {
     /// The tracks of a Compress (MP4) output, in output order: the first checked video, then the checked audio with
     /// the default track first (MP4 players start with the first audio track), then the checked text subtitles.
     var compressTracks: [MediaTrack] {
-        let ordered = orderedTracks
-        let video = ordered.filter { $0.kind == .video }.prefix(1)
-        let audio = ordered.filter { $0.kind == .audio }
-        let audioOrdered = audio.filter(\.isDefault) + audio.filter { !$0.isDefault }
-        let subtitles = ordered.filter { $0.kind == .subtitles && !Self.isPictureSubtitle(codec: $0.codec) }
-        return Array(video) + audioOrdered + subtitles
+        playerOrder(orderedTracks.filter { $0.kind != .subtitles || !Self.isPictureSubtitle(codec: $0.codec) })
+    }
+    /// The track order of an MP4: the first video, then the audio with the default track first, then the subtitles.
+    func playerOrder(_ tracks: [MediaTrack]) -> [MediaTrack] {
+        let audio = tracks.filter { $0.kind == .audio }
+        return tracks.filter { $0.kind == .video }.prefix(1) + audio.filter(\.isDefault) + audio.filter { !$0.isDefault } + tracks.filter { $0.kind == .subtitles }
     }
     var droppedPictureSubtitles: [MediaTrack] { orderedTracks.filter { $0.kind == .subtitles && Self.isPictureSubtitle(codec: $0.codec) } }
 
@@ -119,6 +117,11 @@ struct ExportPlan: Sendable {
     /// An MKV holding exactly `wanted`, in that order, with Muxie's names, languages, flags and delays, plus the
     /// chapters of the first source (or the DVD chapter file). Compress and MP4 start from it.
     func stagingArguments(output: URL, wanted: [MediaTrack], uncompressed: Bool = false) -> [String] {
+        mkvmergeArguments(output: output, wanted: wanted, uncompressed: uncompressed)
+    }
+
+    /// `keepsExtras`: tags and attachments of the first source, and the attachments (fonts) that come with added subtitles.
+    private func mkvmergeArguments(output: URL, wanted: [MediaTrack], keepsExtras: Bool = false, uncompressed: Bool = false) -> [String] {
         var args = ["--ui-language", "en_US", "--gui-mode", "-o", output.path]
         if let chapterFile { args += ["--chapters", chapterFile.path] }
         var fileIndex = 0
@@ -132,7 +135,8 @@ struct ExportPlan: Sendable {
                 if ids.isEmpty { args.append(none) } else { args += [select, ids.joined(separator: ",")] }
             }
             if !isPrimary || chapterFile != nil { args.append("--no-chapters") }
-            args += ["--no-global-tags", "--no-attachments"]
+            if !isPrimary || !keepsExtras { args.append("--no-global-tags") }
+            if !keepsExtras || (!isPrimary && !keep.contains { $0.kind == .subtitles }) { args.append("--no-attachments") }
             for track in keep {
                 appendTrackMetadata(&args, track: track, trackID: track.trackID)
                 appendSync(&args, track: track)
@@ -146,35 +150,6 @@ struct ExportPlan: Sendable {
         }
         let sorted = order.sorted { $0.0 < $1.0 }.map(\.1)
         if !sorted.isEmpty { args += ["--track-order", sorted.joined(separator: ",")] }
-        return args
-    }
-
-    private func buildArguments(output: String, includeChaptersFromPrimaryWhenEmpty: Bool) -> [String] {
-        var args = ["--ui-language", "en_US", "--gui-mode", "-o", output]
-        if let chapterFile { args += ["--chapters", chapterFile.path] }
-        var order: [String] = []
-        var fileIndex = 0
-        for source in sources {
-            let keep = tracks.filter { $0.sourceID == source.id && $0.enabled }
-            guard !keep.isEmpty || (includeChaptersFromPrimaryWhenEmpty && source.id == sources.first?.id) else { continue }
-            for (kind, select, none) in [(TrackKind.video, "--video-tracks", "--no-video"), (TrackKind.audio, "--audio-tracks", "--no-audio"), (TrackKind.subtitles, "--subtitle-tracks", "--no-subtitles")] {
-                let ids = keep.filter { $0.kind == kind }.map { String($0.trackID) }
-                if ids.isEmpty { args.append(none) } else { args += [select, ids.joined(separator: ",")] }
-            }
-            if source.id != sources.first?.id {
-                args += ["--no-chapters", "--no-global-tags"]
-                if !keep.contains(where: { $0.kind == .subtitles }) { args.append("--no-attachments") }
-            }
-            for track in keep {
-                appendTrackMetadata(&args, track: track, trackID: track.trackID)
-                appendSync(&args, track: track)
-                order.append("\(fileIndex):\(track.trackID)")
-            }
-            args.append(source.url.path)
-            for part in source.appendedParts { args += ["+", part.path] }
-            fileIndex += 1
-        }
-        args += ["--track-order", order.joined(separator: ",")]
         return args
     }
 
@@ -311,11 +286,12 @@ enum Engine {
         }
         try ExportSpace.verifySpace(mode: mode, plan: plan, destination: output.deletingLastPathComponent(), compressTarget: compressTarget)
     }
-    /// Whether an output track (as mkvmerge reads it back) carries what the plan asked for.
+    /// Whether an output track (as mkvmerge reads it back) carries what the plan asked for. MP4 timed text becomes SRT in
+    /// an MKV; every other codec stays the same.
     static func outputTrackMatches(_ actual: Probe.Track, _ wanted: MediaTrack) -> Bool {
         let p = actual.properties
         return actual.kind == wanted.kind
-            && actual.codec == wanted.codec
+            && (actual.codec == wanted.codec || (wanted.codec.uppercased() == "TIMED TEXT" && actual.codec.uppercased().contains("SUBRIP")))
             && (p.track_name ?? "") == wanted.name
             && (p.default_track ?? false) == wanted.isDefault
             && (p.forced_track ?? false) == wanted.isForced
