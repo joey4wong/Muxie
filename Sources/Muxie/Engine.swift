@@ -105,8 +105,11 @@ struct ExportPlan: Sendable {
     }
     /// The track order of an MP4: the first video, then the audio with the default track first, then the subtitles.
     func playerOrder(_ tracks: [MediaTrack]) -> [MediaTrack] {
+        let video = tracks.filter { $0.kind == .video }.prefix(1)
         let audio = tracks.filter { $0.kind == .audio }
-        return tracks.filter { $0.kind == .video }.prefix(1) + audio.filter(\.isDefault) + audio.filter { !$0.isDefault } + tracks.filter { $0.kind == .subtitles }
+        let audioOrdered = audio.filter(\.isDefault) + audio.filter { !$0.isDefault }
+        let subtitles = tracks.filter { $0.kind == .subtitles }
+        return Array(video) + audioOrdered + subtitles
     }
     var droppedPictureSubtitles: [MediaTrack] { orderedTracks.filter { $0.kind == .subtitles && Self.isPictureSubtitle(codec: $0.codec) } }
 
