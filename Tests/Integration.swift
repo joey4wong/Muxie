@@ -200,6 +200,22 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         try check(compressedProbe.tracks.filter { $0.kind == .subtitles }.count == 1, "Compress: subtitle track kept")
         let compressedSub = compressedProbe.tracks.first { $0.kind == .subtitles }
         try check(compressedSub?.codec == "Timed Text" && compressedProbe.container.type == "MP4/QuickTime", "Compress: MP4 output with the SRT as MP4 timed text (\(compressedSub?.codec ?? "none"))")
+        // Styled ASS: HandBrake writes its own default style on every cue, but nothing of the source's.
+        let styledASS = run.appendingPathComponent("styled.ass")
+        try Data("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,80,&H0000FFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\\i1\\c&H00FF00&}styled words\n".utf8).write(to: styledASS)
+        let styledModel = AppModel()
+        await styledModel.importFiles([video, styledASS])
+        for track in styledModel.tracks { styledModel.boolBinding(track.id, \.enabled).wrappedValue = true }
+        let styledOut = run.appendingPathComponent("styled compress.mp4")
+        _ = try Engine.exportCompressed(plan: ExportPlan(sources: styledModel.sources, tracks: styledModel.tracks), output: styledOut, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob(), encoder: .software) { _ in }
+        let styledBytes = [UInt8](try Data(contentsOf: styledOut)), words = Array("styled words".utf8), box = Array("styl".utf8)
+        let wordsAt = styledBytes.indices.first { styledBytes[$0...].starts(with: words) }
+        try check(wordsAt != nil, "Compress: ASS words are in the MP4")
+        // Sample: text, then a `styl` box: size, type, count, start, end, font, face flags, size, RGBA.
+        let boxAt = wordsAt! + words.count + 4
+        if styledBytes[boxAt...].starts(with: box) {
+            try check(styledBytes[boxAt + 12] == 0 && styledBytes[(boxAt + 14)..<(boxAt + 18)].allSatisfy { $0 == 0xFF }, "Compress: no bold, italic or colour from the ASS")
+        }
         let compressedBytes = Engine.fileEnds(compressedURL)
         try check(compressedBytes.range(of: Data("hvc1".utf8)) != nil && compressedBytes.range(of: Data("hev1".utf8)) == nil, "Compress: HEVC is tagged hvc1 for Apple players")
         let moovAt = compressedBytes.range(of: Data("moov".utf8))?.lowerBound ?? .max, mdatAt = compressedBytes.range(of: Data("mdat".utf8))?.lowerBound ?? 0

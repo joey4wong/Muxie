@@ -6,7 +6,7 @@ import Foundation
 /// Lossless MP4: the chosen tracks are copied into an MP4 without re-encoding, so it plays natively on iPhone, iPad,
 /// Apple TV, QuickTime and in browsers. mkvmerge first writes an MKV with exactly those tracks (names, languages, flags,
 /// delays, chapters), then Muxie's own FFmpeg copies its packets into the MP4. Only text subtitles change form
-/// (SRT/ASS/WebVTT become MP4 timed text); every video and audio packet is kept bit for bit.
+/// (SRT/ASS/WebVTT become unstyled MP4 timed text); every video and audio packet is kept bit for bit.
 enum MP4Remux {
     /// Video that MP4 carries and Apple devices play: H.264, HEVC (written as hvc1) and AV1.
     static func videoSupported(codec: String) -> Bool {
@@ -102,7 +102,16 @@ extension Engine {
             progress(update)
         }
         defer { discFolder.map(TempFileRegistry.discard) }
-        let wanted = plan.mp4Tracks
+        // Subtitles go in as words and times only (see PlainSubtitles).
+        let subtitleShare = discShare + (1 - discShare) * 0.2
+        let (plainPlan, subtitleFolder) = try PlainSubtitles.materialize(plan: plan, mkvmerge: mkvmerge, job: job) { value in
+            var update = JobProgress.fraction(discShare + value * (subtitleShare - discShare))
+            update.phase = .prepare
+            progress(update)
+        }
+        defer { subtitleFolder.map { try? FileManager.default.removeItem(at: $0) } }
+        let remuxStart = subtitleFolder == nil ? discShare : subtitleShare
+        let wanted = plainPlan.mp4Tracks
         guard let video = wanted.first, video.kind == .video else {
             throw MuxError.message("MP4 needs a checked H.264, HEVC or AV1 video track.")
         }
@@ -112,9 +121,9 @@ extension Engine {
         staging.forEach(TempFileRegistry.register)
         defer { staging.forEach(TempFileRegistry.discard) }
         // Half of the remaining work is the MKV remux, half the copy into MP4 (both just move bytes).
-        let remuxEnd = discShare + (1 - discShare) * 0.5
-        let remuxResult = try job.run(engine: mkvmerge, arguments: plan.stagingArguments(output: remuxStaging, wanted: wanted, uncompressed: true)) { update in
-            var scaled = update.scaled(discShare, remuxEnd, phase: .prepare)
+        let remuxEnd = remuxStart + (1 - remuxStart) * 0.5
+        let remuxResult = try job.run(engine: mkvmerge, arguments: plainPlan.stagingArguments(output: remuxStaging, wanted: wanted, uncompressed: true)) { update in
+            var scaled = update.scaled(remuxStart, remuxEnd, phase: .prepare)
             scaled.etaSeconds = nil
             progress(scaled)
         }
@@ -165,9 +174,6 @@ extension Engine {
             } else {
                 notes.append(String(format: "The Dolby Vision (Profile %lld) configuration was not written to the MP4. Players show the HDR10 or SDR base layer.", profile))
             }
-        }
-        if wanted.contains(where: { $0.kind == .subtitles && !$0.codec.uppercased().contains("SUBRIP") && !$0.codec.uppercased().contains("SRT") && !$0.codec.uppercased().contains("TIMED TEXT") }) {
-            notes.append("ASS and WebVTT subtitles were converted to MP4 timed text; their styling was not kept.")
         }
         return notes
     }
