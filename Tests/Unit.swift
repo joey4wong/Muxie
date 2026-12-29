@@ -31,11 +31,13 @@ final class ProgressSeen: @unchecked Sendable {
         forcedFlags(c)
         progressParsing(c)
         mp4Planning(c)
+        plainSubtitles(c)
         spaceAndLayout(c)
         try leftovers(c)
         wmvImport(c)
         englishOnly(c)
         try mp4Export(c)
+        try plainSubtitleExport(c)
         print("\n\(c.passed) checks passed, \(c.failed.count) failed.")
         if !c.failed.isEmpty { print("Failed:\n" + c.failed.joined(separator: "\n")); exit(1) }
     }
@@ -158,6 +160,73 @@ final class ProgressSeen: @unchecked Sendable {
         c.check(line.flatMap(MP4Remux.progressMicroseconds) == 2_500_000 && MP4Remux.progressMicroseconds("out_time_us=N/A") == nil, "FFmpeg progress lines")
         var hb = HandBrakeProgressScanner()
         c.check(hb.feed(Data("Encoding: task 1 of 1, 50.00 %\r".utf8)).flatMap { Engine.parseHandBrakeEncodingLine($0)?.percent } == 50, "HandBrake scanner still finds Encoding lines")
+    }
+
+    static func plainSubtitles(_ c: Checks) {
+        func ass(_ text: String) -> String { PlainSubtitles.plainText("0,0,Default,,0,0,0,," + text, format: .ass) }
+        c.check(ass("{\\an8\\fs30\\c&H00FF00&}第一行\\N{\\i1}second, line{\\i0}") == "第一行\nsecond, line" && ass("a\\hb{note}") == "a b", "Plain subtitles: ASS tags and comments go, commas and line breaks stay")
+        c.check(ass("{\\pos(1,2)\\p1}m 0 0 l 100 0{\\p0}words") == "words" && ass("{\\p1}m 0 0 l 100 0") == "" && ass("{\\k20}ka{\\k30}ra") == "kara", "Plain subtitles: ASS drawings are not text")
+        c.check(PlainSubtitles.plainText("<font color=\"#ff0000\" size=\"40\"><b>red</b></font> <I>it</I>\r\n{\\an8}top", format: .srt) == "red it\ntop"
+                && PlainSubtitles.plainText("1 < 2 & {note} <3", format: .srt) == "1 < 2 & {note} <3", "Plain subtitles: SRT tags go, other signs stay")
+        c.check(PlainSubtitles.plainText("<v Ann><c.red>Hi</c> &amp; bye", format: .webVTT) == "Hi & bye", "Plain subtitles: WebVTT tags and entities")
+        func cue(_ s: Int, _ e: Int, _ t: String) -> PlainSubtitles.Cue { .init(start: s, end: e, text: t) }
+        c.check(PlainSubtitles.flattened([cue(0, 1000, "中"), cue(0, 1000, "en"), cue(0, 1000, "中"), cue(1000, 2000, "b")]) == [cue(0, 1000, "中\nen"), cue(1000, 2000, "b")], "Plain subtitles: simultaneous lines share a cue, repeated layers count once")
+        c.check(PlainSubtitles.flattened([cue(0, 2000, "a"), cue(1000, 3000, "b")]) == [cue(0, 1000, "a"), cue(1000, 2000, "a\nb"), cue(2000, 3000, "b")]
+                && PlainSubtitles.flattened([cue(0, 1040, "a"), cue(1000, 2000, "b")]) == [cue(0, 1000, "a"), cue(1000, 2000, "b")], "Plain subtitles: overlaps keep every line, tiny ones are trimmed")
+        c.check(PlainSubtitles.srt([cue(3_723_004, 3_724_000, "a")]) == "1\n01:02:03,004 --> 01:02:04,000\na\n", "Plain subtitles: SRT layout")
+    }
+
+    /// Styled ASS and tagged SRT through a real MP4 export: the words arrive, no styling does.
+    static func plainSubtitleExport(_ c: Checks) throws {
+        guard let mkvmerge = Engine.executable, let ffmpeg = Engine.ffmpegExecutable, let generator = ProcessInfo.processInfo.environment["FFMPEG"] else { return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("muxie-plain-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func run(_ arguments: [String]) throws -> String {
+            let p = Process(); p.executableURL = URL(fileURLWithPath: generator); p.arguments = ["-nostdin", "-v", "error"] + arguments
+            let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+            try p.run(); let data = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(decoding: data, as: UTF8.self)
+        }
+        let video = dir.appendingPathComponent("v.mkv"), ass = dir.appendingPathComponent("a.ass"), srt = dir.appendingPathComponent("b.srt"), shapes = dir.appendingPathComponent("c.ass")
+        _ = try run(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "4", "-c:v", "libx264", video.path])
+        let header = """
+        [Script Info]
+        ScriptType: v4.00+
+        PlayResX: 1920
+        PlayResY: 1080
+
+        [V4+ Styles]
+        Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+        Style: Default,黑体,80,&H0000FFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+
+        """
+        try Data((header + "Dialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\\an8\\fs30}第一行\nDialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\\i1}second, line\nDialogue: 0,0:00:02.00,0:00:02.50,Default,,0,0,0,,{\\p1}m 0 0 l 9 9{\\p0}\n").utf8).write(to: ass)
+        try Data((header + "Dialogue: 0,0:00:02.00,0:00:02.50,Default,,0,0,0,,{\\p1}m 0 0 l 9 9{\\p0}\n").utf8).write(to: shapes)
+        try Data("1\n00:00:00,500 --> 00:00:01,500\n<font size=\"40\"><b>big</b></font>\n".utf8).write(to: srt)
+        var sources: [MediaSource] = [], tracks: [MediaTrack] = []
+        for url in [video, ass, srt, shapes] {
+            let source = MediaSource(id: UUID(), url: url, container: "", byteSize: 1)
+            sources.append(source)
+            for t in try Engine.identify(url, engine: mkvmerge).tracks {
+                guard let kind = t.kind else { continue }
+                var track = MediaTrack(probed: t, kind: kind, sourceID: source.id, isPrimary: url == video, fileDVProfile: nil, mp4HEVCConfiguration: { nil }, subtitleCharset: nil)
+                track.enabled = true
+                if url == ass { track.name = "特效"; track.language = "zh-Hans"; track.delayMs = 250 }
+                tracks.append(track)
+            }
+        }
+        let out = dir.appendingPathComponent("o.mp4")
+        let note = try Engine.exportMP4(plan: ExportPlan(sources: sources, tracks: tracks), output: out, mkvmerge: mkvmerge, ffmpeg: ffmpeg, job: RunningJob()) { _ in }
+        let result = try Engine.identify(out, engine: mkvmerge).tracks
+        c.check(note == nil && result.count == 4 && result[1].properties.track_name == "特效" && result[1].properties.language == "chi", "Plain MP4 subtitles: names and languages kept, no warning")
+        let first = try run(["-i", out.path, "-map", "0:s:0", "-f", "srt", "-"]), second = try run(["-i", out.path, "-map", "0:s:1", "-f", "srt", "-"])
+        c.check(first == "1\n00:00:00,750 --> 00:00:01,750\n第一行\nsecond, line\n\n", "Plain MP4 subtitles: ASS words only, delay applied once (\(first))")
+        c.check(second == "1\n00:00:00,500 --> 00:00:01,500\nbig\n\n", "Plain MP4 subtitles: SRT tags removed (\(second))")
+        let bytes = try Data(contentsOf: out)
+        c.check(bytes.range(of: Data("styl".utf8)) == nil && bytes.range(of: Data("黑体".utf8)) == nil, "Plain MP4 subtitles: no style boxes or fonts in the file")
     }
 
     static func mp4Planning(_ c: Checks) {

@@ -292,12 +292,19 @@ extension Engine {
         let tag = String(UUID().uuidString.prefix(6))
         // A DVD title is first copied out of the disc image (a small part of a compress job).
         let discShare = plan.sources.contains { $0.dvd != nil } ? 0.05 : 0
-        let (plan, discFolder, discNote) = try DVDExtract.materialize(plan: plan, destination: output.deletingLastPathComponent(), base: output.deletingPathExtension().lastPathComponent, job: job) { value in
+        let (discPlan, discFolder, discNote) = try DVDExtract.materialize(plan: plan, destination: output.deletingLastPathComponent(), base: output.deletingPathExtension().lastPathComponent, job: job) { value in
             var update = JobProgress.fraction(value * discShare)
             update.phase = .prepare
             progress(update)
         }
         defer { discFolder.map(TempFileRegistry.discard) }
+        // Subtitles go in as words and times only (see PlainSubtitles). This is a short read next to the encode.
+        let (plan, subtitleFolder) = try PlainSubtitles.materialize(plan: discPlan, mkvmerge: mkvmerge, job: job) { value in
+            var update = JobProgress.fraction(discShare + value * 0.02)
+            update.phase = .prepare
+            progress(update)
+        }
+        defer { subtitleFolder.map { try? FileManager.default.removeItem(at: $0) } }
         let remuxStaging = stagingURL(for: output, label: "remux", tag: tag, extension: "mkv")
         let encodeStaging = stagingURL(for: output, label: "encode", tag: tag, extension: "mp4")
         let flagsStaging = stagingURL(for: output, label: "flags", tag: tag, extension: "mp4")
@@ -307,7 +314,7 @@ extension Engine {
         guard plan.orderedTracks.contains(where: { $0.kind == .video }) else {
             throw MuxError.message("Compress needs at least one enabled video track.")
         }
-        let remuxResult = try job.run(engine: mkvmerge, arguments: plan.handbrakeInputArguments(output: remuxStaging)) { progress($0.scaled(discShare, 0.10, phase: .prepare)) }
+        let remuxResult = try job.run(engine: mkvmerge, arguments: plan.handbrakeInputArguments(output: remuxStaging)) { progress($0.scaled(discShare + 0.02, 0.10, phase: .prepare)) }
         guard remuxResult.0 <= 1 else { throw MuxError.message(String(decoding: remuxResult.1, as: UTF8.self)) }
         if job.cancelled { throw CancellationError() }
         let remuxProbe = try identify(remuxStaging, engine: mkvmerge, job: job)
