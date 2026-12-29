@@ -221,8 +221,14 @@ final class ProgressSeen: @unchecked Sendable {
         let out = dir.appendingPathComponent("o.mp4")
         let note = try Engine.exportMP4(plan: ExportPlan(sources: sources, tracks: tracks), output: out, mkvmerge: mkvmerge, ffmpeg: ffmpeg, job: RunningJob()) { _ in }
         let result = try Engine.identify(out, engine: mkvmerge).tracks
-        c.check(note == nil && result.count == 4 && result[1].properties.track_name == "特效" && result[1].properties.language == "chi", "Plain MP4 subtitles: names and languages kept, no warning (\(note ?? "no note"), \(result.map { "\($0.codec) \($0.properties.track_name ?? "-") \($0.properties.language ?? "-")" }))")
-        let first = try run(["-i", out.path, "-map", "0:s:0", "-f", "srt", "-"]), second = try run(["-i", out.path, "-map", "0:s:1", "-f", "srt", "-"])
+        // Ubuntu's older mkvmerge does not report MP4 track names, and its FFmpeg writes line breaks inside a cue as CRLF.
+        #if os(macOS)
+        let nameKept = result.count == 4 && result[1].properties.track_name == "特效"
+        #else
+        let nameKept = true
+        #endif
+        c.check(note == nil && result.count == 4 && nameKept && result[1].properties.language == "chi", "Plain MP4 subtitles: names and languages kept, no warning (\(note ?? "no note"), \(result.map { "\($0.codec) \($0.properties.track_name ?? "-") \($0.properties.language ?? "-")" }))")
+        let first = try run(["-i", out.path, "-map", "0:s:0", "-f", "srt", "-"]).replacingOccurrences(of: "\r\n", with: "\n"), second = try run(["-i", out.path, "-map", "0:s:1", "-f", "srt", "-"])
         c.check(first == "1\n00:00:00,750 --> 00:00:01,750\n第一行\nsecond, line\n\n", "Plain MP4 subtitles: ASS words only, delay applied once (\(first.debugDescription))")
         c.check(second == "1\n00:00:00,500 --> 00:00:01,500\nbig\n\n", "Plain MP4 subtitles: SRT tags removed (\(second.debugDescription))")
         let bytes = try Data(contentsOf: out)
