@@ -163,6 +163,8 @@ final class ProgressSeen: @unchecked Sendable {
     }
 
     static func plainSubtitles(_ c: Checks) {
+        c.check(LanguageTag.threeLetterCode("yue") == "yue" && ["zh-Hans", "en", "chi", "eng", "und", ""].allSatisfy { LanguageTag.threeLetterCode($0) == nil }, "Only languages without a two-letter code need their own MP4 code")
+        c.check(LanguageTag.matches(wanted: "yue", ietf: nil, legacy: "chi") && !LanguageTag.matches(wanted: "yue", ietf: nil, legacy: "eng") && !LanguageTag.matches(wanted: "ja", ietf: nil, legacy: "chi"), "Cantonese may read back as Chinese, nothing else")
         func ass(_ text: String) -> String { PlainSubtitles.plainText("0,0,Default,,0,0,0,," + text, format: .ass) }
         c.check(ass("{\\an8\\fs30\\c&H00FF00&}第一行\\N{\\i1}second, line{\\i0}") == "第一行\nsecond, line" && ass("a\\hb{note}") == "a b", "Plain subtitles: ASS tags and comments go, commas and line breaks stay")
         c.check(ass("{\\pos(1,2)\\p1}m 0 0 l 100 0{\\p0}words") == "words" && ass("{\\p1}m 0 0 l 100 0") == "" && ass("{\\k20}ka{\\k30}ra") == "kara", "Plain subtitles: ASS drawings are not text")
@@ -323,7 +325,7 @@ final class ProgressSeen: @unchecked Sendable {
         tracks += srtProbe.tracks.compactMap { t in t.kind.map { MediaTrack(probed: t, kind: $0, sourceID: sub, isPrimary: false, fileDVProfile: nil, mp4HEVCConfiguration: { nil }, subtitleCharset: nil) } }
         for i in tracks.indices {
             tracks[i].enabled = true
-            if tracks[i].codec == "AC-3" { tracks[i].name = "Surround 5.1"; tracks[i].isDefault = true }
+            if tracks[i].codec == "AC-3" { tracks[i].name = "Surround 5.1"; tracks[i].isDefault = true; tracks[i].language = "yue" }
             if tracks[i].codec == "AAC" { tracks[i].name = "Stereo"; tracks[i].isDefault = false; tracks[i].language = "ja" }
             if tracks[i].kind == .subtitles { tracks[i].name = "简体中文"; tracks[i].language = "zh-Hans" }
         }
@@ -336,7 +338,7 @@ final class ProgressSeen: @unchecked Sendable {
         let kinds = result.tracks.compactMap(\.kind)
         let audio = result.tracks.filter { $0.kind == .audio }
         c.check(kinds == [.video, .audio, .audio, .subtitles] && audio.map(\.codec) == ["AC-3", "AAC"], "MP4 export: video, default AC-3 first, AAC, subtitle; DTS left out")
-        c.check(audio.map { $0.properties.language ?? "" } == ["eng", "jpn"] && result.tracks.last?.codec == "Timed Text", "MP4 export: languages kept, SRT as timed text")
+        c.check(audio.map { $0.properties.language ?? "" } == ["yue", "jpn"] && result.tracks.last?.codec == "Timed Text", "MP4 export: languages kept (Cantonese too), SRT as timed text")
         c.check(note?.contains("DTS") == true && witness.seen, "MP4 export: a note names the DTS track, progress was reported")
         let bytes = Engine.fileEnds(out)
         let moov = bytes.range(of: Data("moov".utf8))?.lowerBound ?? .max, mdat = bytes.range(of: Data("mdat".utf8))?.lowerBound ?? 0

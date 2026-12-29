@@ -49,6 +49,7 @@ enum MP4Remux {
             if !track.name.isEmpty {
                 args += ["-metadata:s:\(index)", "title=\(track.name)", "-metadata:s:\(index)", "handler_name=\(track.name)"]
             }
+            if let code = LanguageTag.threeLetterCode(track.language) { args += ["-metadata:s:\(index)", "language=\(code)"] }
             var disposition: [String] = []
             if track.isDefault { disposition.append("default") }
             if track.isForced && track.kind == .subtitles { disposition.append("forced") }

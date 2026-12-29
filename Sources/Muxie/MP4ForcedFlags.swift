@@ -45,6 +45,27 @@ enum MP4ForcedFlags {
         return scratch
     }
 
+    /// Writes three-letter language codes (such as "yue") into the tracks of `file`, in order; nil leaves a track alone.
+    /// HandBrake only knows the older codes. The language is two bytes in `mdhd`, so this is done in place.
+    static func setLanguages(_ codes: [String?], in file: URL) throws {
+        guard codes.contains(where: { $0 != nil }) else { return }
+        let (offset, moov) = try readMoov(file)
+        var bytes = [UInt8](moov)
+        for (trak, code) in zip(try tracks(bytes), codes) {
+            guard let code else { continue }
+            guard code.utf8.count == 3, let mdia = child(bytes, trak, "mdia"), let mdhd = child(bytes, mdia, "mdhd") else { throw Failure.unreadable }
+            let at = mdhd.body + (bytes[mdhd.body] == 1 ? 32 : 20)
+            guard at + 2 <= mdhd.end else { throw Failure.unreadable }
+            let packed = code.utf8.reduce(0) { ($0 << 5) | (Int($1) - 0x60) }
+            bytes[at] = UInt8(packed >> 8)
+            bytes[at + 1] = UInt8(packed & 0xFF)
+        }
+        let handle = try FileHandle(forUpdating: file)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: offset)
+        try handle.write(contentsOf: Data(bytes))
+    }
+
     /// The forced flag of each subtitle track, in order.
     static func read(_ file: URL) throws -> [Bool] { try flags(moov: readMoov(file).data) }
 
