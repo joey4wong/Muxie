@@ -206,8 +206,10 @@ final class ProgressWitness: @unchecked Sendable { let lock = NSLock(); private 
         let styledModel = AppModel()
         await styledModel.importFiles([video, styledASS])
         for track in styledModel.tracks { styledModel.boolBinding(track.id, \.enabled).wrappedValue = true }
+        for track in styledModel.tracks where track.kind == .audio { styledModel.binding(track.id, \.language).wrappedValue = "yue" }
         let styledOut = run.appendingPathComponent("styled compress.mp4")
         _ = try Engine.exportCompressed(plan: ExportPlan(sources: styledModel.sources, tracks: styledModel.tracks), output: styledOut, mkvmerge: engine, handbrake: Engine.handbrakeExecutable!, job: RunningJob(), encoder: .software) { _ in }
+        try check(try Engine.identify(styledOut, engine: engine).tracks.first { $0.kind == .audio }?.properties.language == "yue", "Compress: Cantonese audio stays Cantonese")
         let styledBytes = [UInt8](try Data(contentsOf: styledOut)), words = Array("styled words".utf8), box = Array("styl".utf8)
         let wordsAt = styledBytes.indices.first { styledBytes[$0...].starts(with: words) }
         try check(wordsAt != nil, "Compress: ASS words are in the MP4")

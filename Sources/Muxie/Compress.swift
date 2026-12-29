@@ -353,6 +353,8 @@ extension Engine {
             let tail = hbLog.components(separatedBy: .newlines).suffix(6).joined(separator: "\n")
             throw MuxError.message("HandBrake did not produce an output file." + "\n" + tail)
         }
+        // A language tag is not worth losing a finished encode over: without it the track says Chinese.
+        try? MP4ForcedFlags.setLanguages(expected.map { LanguageTag.threeLetterCode($0.language) }, in: encodeStaging)
         let encodedProbe = try identify(encodeStaging, engine: mkvmerge, job: job)
         // The MP4 boxes that mkvmerge does not report (hvcC, HDR mastering, Dolby Vision) are read from these bytes once.
         let encodedEnds = fileEnds(encodeStaging)

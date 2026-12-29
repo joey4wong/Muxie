@@ -45,7 +45,16 @@ enum LanguageTag {
     }
     static func matches(wanted: String, ietf: String?, legacy: String?) -> Bool {
         guard let wantedBase = base(wanted) else { return true }
-        return (base(ietf) ?? base(legacy)) == wantedBase
+        let actual = base(ietf) ?? base(legacy)
+        return actual == wantedBase || (actual == "zh" && chineseLanguages.contains(wantedBase))
+    }
+    /// Cantonese, Mandarin and others: a file that knows only the older codes calls them all Chinese.
+    private static let chineseLanguages: Set<String> = ["yue", "cmn", "nan", "wuu", "hak", "gan", "hsn", "cdo", "cjy", "cpx", "czh", "czo", "mnp", "lzh"]
+    /// The code to write into an MP4 for a language without a two-letter code, such as "yue". Matroska's older language
+    /// field, which FFmpeg and HandBrake read, says "chi" for it. Nil when that field is right already.
+    static func threeLetterCode(_ code: String) -> String? {
+        guard let base = base(code), base.count == 3, base.utf8.allSatisfy({ (97...122).contains($0) }) else { return nil }
+        return base
     }
 }
 struct MediaTrack: Identifiable, Equatable, Sendable, Codable {

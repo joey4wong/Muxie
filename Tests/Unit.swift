@@ -163,6 +163,8 @@ final class ProgressSeen: @unchecked Sendable {
     }
 
     static func plainSubtitles(_ c: Checks) {
+        c.check(LanguageTag.threeLetterCode("yue") == "yue" && ["zh-Hans", "en", "chi", "eng", "und", ""].allSatisfy { LanguageTag.threeLetterCode($0) == nil }, "Only languages without a two-letter code need their own MP4 code")
+        c.check(LanguageTag.matches(wanted: "yue", ietf: nil, legacy: "chi") && !LanguageTag.matches(wanted: "yue", ietf: nil, legacy: "eng") && !LanguageTag.matches(wanted: "ja", ietf: nil, legacy: "chi"), "Cantonese may read back as Chinese, nothing else")
         func ass(_ text: String) -> String { PlainSubtitles.plainText("0,0,Default,,0,0,0,," + text, format: .ass) }
         c.check(ass("{\\an8\\fs30\\c&H00FF00&}第一行\\N{\\i1}second, line{\\i0}") == "第一行\nsecond, line" && ass("a\\hb{note}") == "a b", "Plain subtitles: ASS tags and comments go, commas and line breaks stay")
         c.check(ass("{\\pos(1,2)\\p1}m 0 0 l 100 0{\\p0}words") == "words" && ass("{\\p1}m 0 0 l 100 0") == "" && ass("{\\k20}ka{\\k30}ra") == "kara", "Plain subtitles: ASS drawings are not text")
@@ -188,7 +190,7 @@ final class ProgressSeen: @unchecked Sendable {
             try p.run(); let data = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(decoding: data, as: UTF8.self)
         }
         let video = dir.appendingPathComponent("v.mkv"), ass = dir.appendingPathComponent("a.ass"), srt = dir.appendingPathComponent("b.srt"), shapes = dir.appendingPathComponent("c.ass")
-        _ = try run(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "4", "-c:v", "libx264", video.path])
+        _ = try run(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-f", "lavfi", "-i", "sine", "-t", "4", "-c:v", "libx264", "-c:a", "ac3", video.path])
         let header = """
         [Script Info]
         ScriptType: v4.00+
@@ -214,6 +216,7 @@ final class ProgressSeen: @unchecked Sendable {
                 guard let kind = t.kind else { continue }
                 var track = MediaTrack(probed: t, kind: kind, sourceID: source.id, isPrimary: url == video, fileDVProfile: nil, mp4HEVCConfiguration: { nil }, subtitleCharset: nil)
                 track.enabled = true
+                if kind == .audio { track.language = "yue" }
                 if url == ass { track.name = "特效"; track.language = "zh-Hans"; track.delayMs = 250 }
                 tracks.append(track)
             }
@@ -221,13 +224,14 @@ final class ProgressSeen: @unchecked Sendable {
         let out = dir.appendingPathComponent("o.mp4")
         let note = try Engine.exportMP4(plan: ExportPlan(sources: sources, tracks: tracks), output: out, mkvmerge: mkvmerge, ffmpeg: ffmpeg, job: RunningJob()) { _ in }
         let result = try Engine.identify(out, engine: mkvmerge).tracks
+        c.check(result.count == 5 && result[1].properties.language == "yue", "MP4 export: Cantonese audio stays Cantonese (\(result.map { $0.properties.language ?? "-" }))")
         // Ubuntu's older mkvmerge does not report MP4 track names, and its FFmpeg writes line breaks inside a cue as CRLF.
         #if os(macOS)
-        let nameKept = result.count == 4 && result[1].properties.track_name == "特效"
+        let nameKept = result.count == 5 && result[2].properties.track_name == "特效"
         #else
         let nameKept = true
         #endif
-        c.check(note == nil && result.count == 4 && nameKept && result[1].properties.language == "chi", "Plain MP4 subtitles: names and languages kept, no warning (\(note ?? "no note"), \(result.map { "\($0.codec) \($0.properties.track_name ?? "-") \($0.properties.language ?? "-")" }))")
+        c.check(note == nil && result.count == 5 && nameKept && result[2].properties.language == "chi", "Plain MP4 subtitles: names and languages kept, no warning (\(note ?? "no note"), \(result.map { "\($0.codec) \($0.properties.track_name ?? "-") \($0.properties.language ?? "-")" }))")
         let first = try run(["-i", out.path, "-map", "0:s:0", "-f", "srt", "-"]).replacingOccurrences(of: "\r\n", with: "\n"), second = try run(["-i", out.path, "-map", "0:s:1", "-f", "srt", "-"])
         c.check(first == "1\n00:00:00,750 --> 00:00:01,750\n第一行\nsecond, line\n\n", "Plain MP4 subtitles: ASS words only, delay applied once (\(first.debugDescription))")
         c.check(second == "1\n00:00:00,500 --> 00:00:01,500\nbig\n\n", "Plain MP4 subtitles: SRT tags removed (\(second.debugDescription))")
