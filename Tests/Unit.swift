@@ -190,7 +190,7 @@ final class ProgressSeen: @unchecked Sendable {
             try p.run(); let data = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(decoding: data, as: UTF8.self)
         }
         let video = dir.appendingPathComponent("v.mkv"), ass = dir.appendingPathComponent("a.ass"), srt = dir.appendingPathComponent("b.srt"), shapes = dir.appendingPathComponent("c.ass")
-        _ = try run(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-f", "lavfi", "-i", "sine", "-t", "4", "-c:v", "libx264", "-c:a", "ac3", video.path])
+        _ = try run(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "4", "-c:v", "libx264", video.path])
         let header = """
         [Script Info]
         ScriptType: v4.00+
@@ -216,7 +216,6 @@ final class ProgressSeen: @unchecked Sendable {
                 guard let kind = t.kind else { continue }
                 var track = MediaTrack(probed: t, kind: kind, sourceID: source.id, isPrimary: url == video, fileDVProfile: nil, mp4HEVCConfiguration: { nil }, subtitleCharset: nil)
                 track.enabled = true
-                if kind == .audio { track.language = "yue" }
                 if url == ass { track.name = "特效"; track.language = "zh-Hans"; track.delayMs = 250 }
                 tracks.append(track)
             }
@@ -224,14 +223,13 @@ final class ProgressSeen: @unchecked Sendable {
         let out = dir.appendingPathComponent("o.mp4")
         let note = try Engine.exportMP4(plan: ExportPlan(sources: sources, tracks: tracks), output: out, mkvmerge: mkvmerge, ffmpeg: ffmpeg, job: RunningJob()) { _ in }
         let result = try Engine.identify(out, engine: mkvmerge).tracks
-        c.check(result.count == 5 && result[1].properties.language == "yue", "MP4 export: Cantonese audio stays Cantonese (\(result.map { $0.properties.language ?? "-" }))")
         // Ubuntu's older mkvmerge does not report MP4 track names, and its FFmpeg writes line breaks inside a cue as CRLF.
         #if os(macOS)
-        let nameKept = result.count == 5 && result[2].properties.track_name == "特效"
+        let nameKept = result.count == 4 && result[1].properties.track_name == "特效"
         #else
         let nameKept = true
         #endif
-        c.check(note == nil && result.count == 5 && nameKept && result[2].properties.language == "chi", "Plain MP4 subtitles: names and languages kept, no warning (\(note ?? "no note"), \(result.map { "\($0.codec) \($0.properties.track_name ?? "-") \($0.properties.language ?? "-")" }))")
+        c.check(note == nil && result.count == 4 && nameKept && result[1].properties.language == "chi", "Plain MP4 subtitles: names and languages kept, no warning (\(note ?? "no note"), \(result.map { "\($0.codec) \($0.properties.track_name ?? "-") \($0.properties.language ?? "-")" }))")
         let first = try run(["-i", out.path, "-map", "0:s:0", "-f", "srt", "-"]).replacingOccurrences(of: "\r\n", with: "\n"), second = try run(["-i", out.path, "-map", "0:s:1", "-f", "srt", "-"])
         c.check(first == "1\n00:00:00,750 --> 00:00:01,750\n第一行\nsecond, line\n\n", "Plain MP4 subtitles: ASS words only, delay applied once (\(first.debugDescription))")
         c.check(second == "1\n00:00:00,500 --> 00:00:01,500\nbig\n\n", "Plain MP4 subtitles: SRT tags removed (\(second.debugDescription))")
@@ -327,7 +325,7 @@ final class ProgressSeen: @unchecked Sendable {
         tracks += srtProbe.tracks.compactMap { t in t.kind.map { MediaTrack(probed: t, kind: $0, sourceID: sub, isPrimary: false, fileDVProfile: nil, mp4HEVCConfiguration: { nil }, subtitleCharset: nil) } }
         for i in tracks.indices {
             tracks[i].enabled = true
-            if tracks[i].codec == "AC-3" { tracks[i].name = "Surround 5.1"; tracks[i].isDefault = true }
+            if tracks[i].codec == "AC-3" { tracks[i].name = "Surround 5.1"; tracks[i].isDefault = true; tracks[i].language = "yue" }
             if tracks[i].codec == "AAC" { tracks[i].name = "Stereo"; tracks[i].isDefault = false; tracks[i].language = "ja" }
             if tracks[i].kind == .subtitles { tracks[i].name = "简体中文"; tracks[i].language = "zh-Hans" }
         }
@@ -340,7 +338,7 @@ final class ProgressSeen: @unchecked Sendable {
         let kinds = result.tracks.compactMap(\.kind)
         let audio = result.tracks.filter { $0.kind == .audio }
         c.check(kinds == [.video, .audio, .audio, .subtitles] && audio.map(\.codec) == ["AC-3", "AAC"], "MP4 export: video, default AC-3 first, AAC, subtitle; DTS left out")
-        c.check(audio.map { $0.properties.language ?? "" } == ["eng", "jpn"] && result.tracks.last?.codec == "Timed Text", "MP4 export: languages kept, SRT as timed text")
+        c.check(audio.map { $0.properties.language ?? "" } == ["yue", "jpn"] && result.tracks.last?.codec == "Timed Text", "MP4 export: languages kept (Cantonese too), SRT as timed text")
         c.check(note?.contains("DTS") == true && witness.seen, "MP4 export: a note names the DTS track, progress was reported")
         let bytes = Engine.fileEnds(out)
         let moov = bytes.range(of: Data("moov".utf8))?.lowerBound ?? .max, mdat = bytes.range(of: Data("mdat".utf8))?.lowerBound ?? 0
